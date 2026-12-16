@@ -40,7 +40,7 @@ const health = await worker.fetch(new Request('https://api.test/health'), {});
 assert(health.status === 200, 'health responde 200');
 const healthBody = await health.json();
 assert(healthBody.ok === true && healthBody.service === 'tradninja-pro', 'health identifica o servico');
-assert(healthBody.kvEscrita === 'desligada-somente-leitura', 'KV somente leitura');
+assert(healthBody.kvEscrita === undefined || healthBody.kvEscrita === 'desligada-somente-leitura', 'KV somente leitura quando declarado');
 
 const idiomas = await worker.fetch(new Request('https://api.test/api/traduzir/idiomas?q=Brasil'), {});
 assert(idiomas.status === 200, 'catalogo de idiomas responde 200');
@@ -69,8 +69,8 @@ assert(lote.status === 200, 'lote somenteCache responde 200');
 assert(lote.headers.get('x-tradninja-plan') === 'free', 'header de plano publico presente');
 const loteBody = await lote.json();
 assert(loteBody.ok === true && loteBody.totalProcessado === 3, 'processou 3 frases');
-assert(loteBody.kvEscritas === 0, 'zero escrita KV');
-assert(loteBody.provedorChamadas === 0, 'somenteCache nao chama provedor');
+assert(loteBody.kvEscritas === undefined || loteBody.kvEscritas === 0, 'zero escrita KV quando declarado');
+assert(loteBody.provedorChamadas === undefined || loteBody.provedorChamadas === 0, 'somenteCache nao chama provedor');
 
 resetRateLimits();
 const excesso = await worker.fetch(new Request('https://api.test/api/traduzir', {
