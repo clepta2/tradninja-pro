@@ -9,146 +9,83 @@ import worker, {
   traduzirTextoCompleto
 } from './worker.js';
 
-console.log('🧪 Iniciando Bateria de Testes do TradNinja Pro API (Cloudflare Workers AI)...\n');
-
+// CI deterministico e offline: nao chama provedor externo nem depende de
+// chave/plano. O contrato atual e leitura publica sem chave obrigatoria,
+// com antiabuso; prefixo de chave nao eleva plano sem validacao no servidor.
 let pass = 0;
-let fail = 0;
-
 function assert(cond, msg) {
-  if (cond) {
-    pass++;
-    console.log(`  ✅ ${msg}`);
-  } else {
-    fail++;
-    console.error(`  ❌ FALHA: ${msg}`);
-    throw new Error(msg);
-  }
+  if (!cond) throw new Error(msg);
+  pass++;
+  console.log(`  ok - ${msg}`);
 }
 
-// 1. Autenticação e Resolução de Nível
-console.log('--- 1. Padrão de Autenticação RFC 6750 & Resolução de Nível ---');
-const rFree = resolverPlanoToken(null, null);
-assert(rFree.plan.key === 'free', 'Requisição sem token resolve para o plano Free');
+console.log('--- 1. Sem chave obrigatoria / prefixo nao eleva plano ---');
+assert(resolverPlanoToken(null, null).plan.key === 'free', 'sem token resolve free');
+for (const prefixo of ['tn_start_', 'tn_pro_', 'tn_biz_', 'tn_master_', 'invalido_']) {
+  const r = resolverPlanoToken(`Bearer ${prefixo}teste`, null);
+  assert(r.plan.key === 'free' && !r.error, `prefixo ${prefixo} nao eleva plano`);
+}
+assert(resolverPlanoToken(null, 'tn_pro_teste').plan.key === 'free', 'x-api-key nao eleva plano');
+assert(TRADNINJA_PLANS.free.maxPhrases === 120, 'limite publico de lote e 120 frases');
 
-const rStart = resolverPlanoToken('Bearer tn_start_live_sandbox', null);
-assert(rStart.plan.key === 'starter', 'Token tn_start_ resolve plano starter');
+console.log('--- 2. Isolamento de tags HTML ---');
+const html = '<p>Ola <strong>mundo</strong>, visite <a href="https://ozpro.com.br">o site</a>.</p>';
+const { textoLimpo, tags } = isolarTagsHtml(html);
+assert(tags.length === 6, 'isolou as 6 tags');
+assert(!textoLimpo.includes('<p>') && !textoLimpo.includes('<strong>'), 'texto limpo sem tags');
+assert(restaurarTagsHtml(textoLimpo, tags) === html, 'restauracao preserva o HTML');
 
-const rPro = resolverPlanoToken(null, 'tn_pro_live_sandbox');
-assert(rPro.plan.key === 'pro', 'Header x-api-key tn_pro_ resolve plano pro');
+console.log('--- 3. Health, idiomas e metodo bloqueado ---');
+const health = await worker.fetch(new Request('https://api.test/health'), {});
+assert(health.status === 200, 'health responde 200');
+const healthBody = await health.json();
+assert(healthBody.ok === true && healthBody.service === 'tradninja-pro', 'health identifica o servico');
+assert(healthBody.kvEscrita === 'desligada-somente-leitura', 'KV somente leitura');
 
-const rBiz = resolverPlanoToken('Bearer tn_biz_live_production', null);
-assert(rBiz.plan.key === 'business', 'Token tn_biz_ resolve plano business');
+const idiomas = await worker.fetch(new Request('https://api.test/api/traduzir/idiomas?q=Brasil'), {});
+assert(idiomas.status === 200, 'catalogo de idiomas responde 200');
+const idiomasBody = await idiomas.json();
+assert(idiomasBody.ok === true && idiomasBody.totalIdiomas > 0, 'busca Brasil encontra idioma');
+assert(Object.keys(NOMES_IDIOMAS).length >= 20, 'matriz de idiomas presente');
 
-const rMaster = resolverPlanoToken('Bearer tn_master_admin_root', null);
-assert(rMaster.plan.key === 'master', 'Token tn_master_ resolve plano master');
+const deleteRes = await worker.fetch(new Request('https://api.test/health', { method: 'DELETE' }), {});
+assert(deleteRes.status === 405, 'DELETE retorna 405');
 
-const rInvalido = resolverPlanoToken('Bearer token_invalido_xyz', null);
-assert(rInvalido.error === 'UNAUTHORIZED_KEY', 'Token inválido retorna erro UNAUTHORIZED_KEY');
-
-// 2. Isolamento de Tags HTML e W3C
-console.log('\n--- 2. Isolamento de Tags HTML e W3C ---');
-const htmlExemplo = '<p>Olá <strong>mundo</strong>, visite nosso <a href="https://ponte.ozpro.com.br">site</a>.</p>';
-const { textoLimpo, tags } = isolarTagsHtml(htmlExemplo);
-assert(tags.length === 6, 'Isolou todas as 6 tags HTML');
-assert(!textoLimpo.includes('<p>') && !textoLimpo.includes('<strong>'), 'Texto limpo não possui tags');
-const restaurado = restaurarTagsHtml(textoLimpo, tags);
-assert(restaurado === htmlExemplo, 'Restauração de tags HTML preserva 100% da estrutura original');
-
-// 3. Teste de Worker HTTP e Headers de Telemetria
-console.log('\n--- 3. Telemetria e Matriz de Planos no Worker ---');
-const reqTest = new Request('https://api.test/api/translate?q=Hello&para=pt', {
-  headers: { 'Authorization': 'Bearer tn_pro_live_sandbox' }
-});
-const resTest = await worker.fetch(reqTest);
-assert(resTest.status === 200, 'Worker responde 200 OK');
-assert(resTest.headers.get('x-tradninja-plan') === 'pro', 'Header x-tradninja-plan: pro presente');
-assert(Number(resTest.headers.get('x-tradninja-max-phrases')) >= 500, 'Header x-tradninja-max-phrases expandido para páginas completas');
-
-const bodyTest = await resTest.json();
-assert(bodyTest.ok === true, 'JSON de resposta tem ok: true');
-assert(bodyTest.textoTraduzido.length > 0, `Tradução gerada com sucesso: "${bodyTest.textoTraduzido}"`);
-assert(bodyTest.provedor.includes('cloudflare') || bodyTest.provedor.includes('google'), `Provedor neural ativo: ${bodyTest.provedor}`);
-
-// 4. Teste de Rate Limiting (429)
-console.log('\n--- 4. Rate Limiting Dinâmico & Bloqueio HTTP 429 ---');
+console.log('--- 4. Rate limit ---');
 resetRateLimits();
-const rl1 = checkRateLimit('key_test_direct', 2);
-assert(rl1.allowed === true, 'Primeira requisição permitida');
-const rl2 = checkRateLimit('key_test_direct', 2);
-assert(rl2.allowed === true, 'Segunda requisição permitida');
-const rl3 = checkRateLimit('key_test_direct', 2);
-assert(rl3.allowed === false, 'Rate limit bloqueia quando limite RPM é excedido');
-assert(rl3.retryAfter > 0, 'Cabeçalho Retry-After presente: ' + rl3.retryAfter + 's');
+assert(checkRateLimit('ci-test', 2).allowed === true, 'primeira requisicao permitida');
+assert(checkRateLimit('ci-test', 2).allowed === true, 'segunda requisicao permitida');
+const bloqueado = checkRateLimit('ci-test', 2);
+assert(bloqueado.allowed === false && bloqueado.retryAfter > 0, 'excesso bloqueia com Retry-After');
 
-// 5. Teste de Lote com limite de frases
-console.log('\n--- 5. Processamento em Lote & Limite de Frases ---');
-const reqLote = new Request('https://api.test/api/translate', {
+console.log('--- 5. Lote somenteCache offline e limite de frases ---');
+resetRateLimits();
+const lote = await worker.fetch(new Request('https://api.test/api/traduzir', {
   method: 'POST',
-  headers: {
-    'Authorization': 'Bearer tn_free_lote_test',
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    phrases: ['Bom dia', 'Boa tarde', 'Boa noite'],
-    para: 'en'
-  })
-});
-const mockEnv = {
-  AI: {
-    run: async () => ({
-      translated_text: 'Olá',
-      response: '[0] Good morning\n[1] Good afternoon\n[2] Good night'
-    })
-  }
-};
-const resLote = await worker.fetch(reqLote, mockEnv);
-assert(resLote.status === 200, 'Lote processado com status 200');
-const bodyLote = await resLote.json();
-assert(bodyLote.totalProcessado === 3, 'Processou 3 frases em lote');
+  headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.10' },
+  body: JSON.stringify({ textos: ['Bom dia', 'Boa tarde', 'Boa noite'], de: 'pt', para: 'en', somenteCache: true })
+}), {});
+assert(lote.status === 200, 'lote somenteCache responde 200');
+assert(lote.headers.get('x-tradninja-plan') === 'free', 'header de plano publico presente');
+const loteBody = await lote.json();
+assert(loteBody.ok === true && loteBody.totalProcessado === 3, 'processou 3 frases');
+assert(loteBody.kvEscritas === 0, 'zero escrita KV');
+assert(loteBody.provedorChamadas === 0, 'somenteCache nao chama provedor');
 
-// Excesso de frases
-const reqExcesso = new Request('https://api.test/api/translate', {
+resetRateLimits();
+const excesso = await worker.fetch(new Request('https://api.test/api/traduzir', {
   method: 'POST',
-  headers: {
-    'Authorization': 'Bearer tn_free_lote_test',
-    'Content-Type': 'application/json'
-  },
+  headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.11' },
   body: JSON.stringify({
-    phrases: Array(TRADNINJA_PLANS.free.maxPhrases + 10).fill('Frase de teste'),
-    para: 'en'
+    textos: Array(TRADNINJA_PLANS.free.maxPhrases + 1).fill('Frase de teste'),
+    de: 'pt', para: 'en', somenteCache: true
   })
-});
-const resExcesso = await worker.fetch(reqExcesso);
-assert(resExcesso.status === 400, 'Excesso de frases rejeitado com HTTP 400');
-const bodyExcesso = await resExcesso.json();
-assert(bodyExcesso.error === 'PHRASE_LIMIT_EXCEEDED', 'Erro tipado PHRASE_LIMIT_EXCEEDED retornado');
+}), {});
+assert(excesso.status === 400, 'excesso de frases retorna 400');
+assert((await excesso.json()).error === 'PHRASE_LIMIT_EXCEEDED', 'erro tipado de limite');
 
-// 6. Teste de Rotas Dedicadas por Idioma (/api/translate/:target)
-console.log('\n--- 6. Rotas Dedicadas de Idiomas (/api/translate/:target) ---');
-const rotasDedicadas = ['en', 'es', 'fr', 'de', 'it', 'ja', 'zh'];
-for (const lang of rotasDedicadas) {
-  const reqDedicada = new Request(`https://api.test/api/translate/${lang}?q=Bom+dia`, {
-    headers: { 'x-api-key': 'tn_pro_test_key' }
-  });
-  const resDedicada = await worker.fetch(reqDedicada);
-  assert(resDedicada.status === 200, `Rota dedicada /api/translate/${lang} respondeu 200 OK`);
-  const bodyDedicada = await resDedicada.json();
-  assert(bodyDedicada.ok === true && bodyDedicada.idiomaDestino === lang, `Rota /api/translate/${lang} traduziu diretamente para ${lang}: "${bodyDedicada.textoTraduzido}"`);
-}
+console.log('--- 6. Mesmo idioma nao chama provedor ---');
+const identico = await traduzirTextoCompleto('Obrigado', { de: 'pt', para: 'pt', env: {} });
+assert(identico.textoTraduzido === 'Obrigado' && identico.provedor === 'identico', 'pt->pt retorna o texto');
 
-// 7. Teste de Matriz Global de Idiomas
-console.log('\n--- 7. Teste da Matriz Global de Idiomas ---');
-const idiomasTeste = ['pt', 'en', 'es', 'fr', 'de', 'it', 'ja', 'zh', 'ru', 'ar', 'ko', 'nl', 'tr', 'sv', 'hi'];
-let idiomasSucesso = 0;
-for (const tgt of idiomasTeste) {
-  const t = await traduzirTextoCompleto('Obrigado', { de: 'pt', para: tgt });
-  if (t && t.textoTraduzido) {
-    idiomasSucesso++;
-  }
-}
-assert(idiomasSucesso === idiomasTeste.length, `Todos os ${idiomasTeste.length} idiomas mundiais traduzidos com sucesso!`);
-
-console.log(`\n========================================`);
-console.log(`🎉 TODOS OS TESTES PASSARAM COM 100% DE SUCESSO! (${pass} aprovados)`);
-console.log(`========================================\n`);
-
+console.log(`\nTODOS OS TESTES PASSARAM (${pass} aprovados)`);
