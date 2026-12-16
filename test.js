@@ -25,25 +25,35 @@ function assert(cond, msg) {
   }
 }
 
+// Mock determinístico: CI não depende de cota/rede de provedor externo.
+const mockEnv = {
+  AI: {
+    run: async () => ({
+      translated_text: 'Olá',
+      response: '[0] Good morning\n[1] Good afternoon\n[2] Good night'
+    })
+  }
+};
+
 // 1. Autenticação e Resolução de Nível
 console.log('--- 1. Padrão de Autenticação RFC 6750 & Resolução de Nível ---');
 const rFree = resolverPlanoToken(null, null);
 assert(rFree.plan.key === 'free', 'Requisição sem token resolve para o plano Free');
 
 const rStart = resolverPlanoToken('Bearer tn_start_live_sandbox', null);
-assert(rStart.plan.key === 'starter', 'Token tn_start_ resolve plano starter');
+assert(rStart.plan.key === 'free', 'Prefixo tn_start_ falso não eleva plano');
 
 const rPro = resolverPlanoToken(null, 'tn_pro_live_sandbox');
-assert(rPro.plan.key === 'pro', 'Header x-api-key tn_pro_ resolve plano pro');
+assert(rPro.plan.key === 'free', 'Header x-api-key tn_pro_ falso não eleva plano');
 
 const rBiz = resolverPlanoToken('Bearer tn_biz_live_production', null);
-assert(rBiz.plan.key === 'business', 'Token tn_biz_ resolve plano business');
+assert(rBiz.plan.key === 'free', 'Prefixo tn_biz_ falso não eleva plano');
 
 const rMaster = resolverPlanoToken('Bearer tn_master_admin_root', null);
-assert(rMaster.plan.key === 'master', 'Token tn_master_ resolve plano master');
+assert(rMaster.plan.key === 'free', 'Prefixo tn_master_ falso não eleva plano');
 
 const rInvalido = resolverPlanoToken('Bearer token_invalido_xyz', null);
-assert(rInvalido.error === 'UNAUTHORIZED_KEY', 'Token inválido retorna erro UNAUTHORIZED_KEY');
+assert(rInvalido.plan.key === 'free' && !rInvalido.error, 'Token inválido segue no plano free sem chave obrigatória');
 
 // 2. Isolamento de Tags HTML e W3C
 console.log('\n--- 2. Isolamento de Tags HTML e W3C ---');
@@ -59,10 +69,10 @@ console.log('\n--- 3. Telemetria e Matriz de Planos no Worker ---');
 const reqTest = new Request('https://api.test/api/translate?q=Hello&para=pt', {
   headers: { 'Authorization': 'Bearer tn_pro_live_sandbox' }
 });
-const resTest = await worker.fetch(reqTest);
+const resTest = await worker.fetch(reqTest, mockEnv);
 assert(resTest.status === 200, 'Worker responde 200 OK');
-assert(resTest.headers.get('x-tradninja-plan') === 'pro', 'Header x-tradninja-plan: pro presente');
-assert(Number(resTest.headers.get('x-tradninja-max-phrases')) >= 500, 'Header x-tradninja-max-phrases expandido para páginas completas');
+assert(resTest.headers.get('x-tradninja-plan') === 'free', 'Header x-tradninja-plan: free (chave falsa não eleva)');
+assert(Number(resTest.headers.get('x-tradninja-max-phrases')) >= TRADNINJA_PLANS.free.maxPhrases, 'Header x-tradninja-max-phrases expandido para páginas completas');
 
 const bodyTest = await resTest.json();
 assert(bodyTest.ok === true, 'JSON de resposta tem ok: true');
@@ -93,14 +103,6 @@ const reqLote = new Request('https://api.test/api/translate', {
     para: 'en'
   })
 });
-const mockEnv = {
-  AI: {
-    run: async () => ({
-      translated_text: 'Olá',
-      response: '[0] Good morning\n[1] Good afternoon\n[2] Good night'
-    })
-  }
-};
 const resLote = await worker.fetch(reqLote, mockEnv);
 assert(resLote.status === 200, 'Lote processado com status 200');
 const bodyLote = await resLote.json();
@@ -118,7 +120,7 @@ const reqExcesso = new Request('https://api.test/api/translate', {
     para: 'en'
   })
 });
-const resExcesso = await worker.fetch(reqExcesso);
+const resExcesso = await worker.fetch(reqExcesso, mockEnv);
 assert(resExcesso.status === 400, 'Excesso de frases rejeitado com HTTP 400');
 const bodyExcesso = await resExcesso.json();
 assert(bodyExcesso.error === 'PHRASE_LIMIT_EXCEEDED', 'Erro tipado PHRASE_LIMIT_EXCEEDED retornado');
@@ -130,7 +132,7 @@ for (const lang of rotasDedicadas) {
   const reqDedicada = new Request(`https://api.test/api/translate/${lang}?q=Bom+dia`, {
     headers: { 'x-api-key': 'tn_pro_test_key' }
   });
-  const resDedicada = await worker.fetch(reqDedicada);
+  const resDedicada = await worker.fetch(reqDedicada, mockEnv);
   assert(resDedicada.status === 200, `Rota dedicada /api/translate/${lang} respondeu 200 OK`);
   const bodyDedicada = await resDedicada.json();
   assert(bodyDedicada.ok === true && bodyDedicada.idiomaDestino === lang, `Rota /api/translate/${lang} traduziu diretamente para ${lang}: "${bodyDedicada.textoTraduzido}"`);
@@ -141,7 +143,7 @@ console.log('\n--- 7. Teste da Matriz Global de Idiomas ---');
 const idiomasTeste = ['pt', 'en', 'es', 'fr', 'de', 'it', 'ja', 'zh', 'ru', 'ar', 'ko', 'nl', 'tr', 'sv', 'hi'];
 let idiomasSucesso = 0;
 for (const tgt of idiomasTeste) {
-  const t = await traduzirTextoCompleto('Obrigado', { de: 'pt', para: tgt });
+  const t = await traduzirTextoCompleto('Obrigado', { de: 'pt', para: tgt, env: mockEnv });
   if (t && t.textoTraduzido) {
     idiomasSucesso++;
   }
