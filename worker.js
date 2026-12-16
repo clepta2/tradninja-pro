@@ -1,6 +1,3 @@
-var __defProp = Object.defineProperty;
-var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
-
 // safecheck.js
 var VERBOS_RESET = /* @__PURE__ */ new Set([
   "ignore",
@@ -774,7 +771,138 @@ function substituirAteTrad(texto, regex, substituto, maximo, preservar = 0) {
     return typeof substituto === "function" ? substituto(m, ...grupos) : substituto;
   });
 }
-function repararTermosProtegidos(orig, trad) {
+
+/* __ozTradApiGramaticaOsEspanhol20261215 OS = orden de servicio (feminino).
+   O placeholder protegido preserva o termo, mas apaga o genero para o
+   provedor; este reparo deterministico na API corrige artigo, quantificador
+   e adjetivo/participo em espanhol, inclusive pack legado na leitura/merge. */
+function caixaTradEspanhol(modelo, valor) {
+  const letras = String(modelo || "").replace(/[^A-Za-zÀ-ÿ]/g, "");
+  if (letras.length > 1 && letras === letras.toUpperCase()) return valor.toUpperCase();
+  if (/^[A-ZÀ-Þ]/.test(modelo || "")) return valor.charAt(0).toUpperCase() + valor.slice(1);
+  return valor;
+}
+function repararGramaticaOsEspanhol(orig, trad) {
+  const fonte = String(orig || "");
+  let out = String(trad || "");
+  if (!/(?<![A-Za-zÀ-ÿ0-9])OS(?![A-Za-zÀ-ÿ0-9])/.test(fonte) || !/(?<![A-Za-zÀ-ÿ0-9])OS(?![A-Za-zÀ-ÿ0-9])/.test(out)) return out;
+  const determinantes = {
+    el: "la", los: "las", un: "una", unos: "unas", este: "esta", estos: "estas",
+    ese: "esa", esos: "esas", aquel: "aquella", aquellos: "aquellas",
+    otro: "otra", otros: "otras", todo: "toda", todos: "todas",
+    "algún": "alguna", algunos: "algunas", "ningún": "ninguna"
+  };
+  const adjetivos = {
+    abierto: "abierta", cerrado: "cerrada", creado: "creada", pagado: "pagada",
+    entregado: "entregada", finalizado: "finalizada", cancelado: "cancelada",
+    rechazado: "rechazada", listo: "lista", nuevo: "nueva", antiguo: "antigua",
+    vencido: "vencida", actualizado: "actualizada", registrado: "registrada",
+    seleccionado: "seleccionada", generado: "generada", impreso: "impresa",
+    enviado: "enviada", recibido: "recibida", aprobado: "aprobada",
+    reabierto: "reabierta", reactivado: "reactivada", guardado: "guardada",
+    vinculado: "vinculada", relacionado: "relacionada", asociado: "asociada",
+    concluido: "concluida", completado: "completada", iniciado: "iniciada",
+    archivado: "archivada", eliminado: "eliminada", duplicado: "duplicada",
+    bloqueado: "bloqueada", desbloqueado: "desbloqueada", programado: "programada",
+    agendado: "agendada", confirmado: "confirmada", firmado: "firmada",
+    cobrado: "cobrada", facturado: "facturada", emitido: "emitida",
+    importado: "importada", exportado: "exportada", sincronizado: "sincronizada",
+    procesado: "procesada", revisado: "revisada", verificado: "verificada",
+    validado: "validada", asignado: "asignada", atendido: "atendida",
+    resuelto: "resuelta", pendiente: "pendiente", "económico": "económica",
+    "básico": "básica", "automático": "automática", "físico": "física",
+    "eléctrico": "eléctrica", "electrónico": "electrónica", "mecánico": "mecánica",
+    interno: "interna", externo: "externa", "público": "pública", privado: "privada",
+    activo: "activa", inactivo: "inactiva", "válido": "válida", "inválido": "inválida",
+    completo: "completa", incompleto: "incompleta", correcto: "correcta",
+    incorrecto: "incorrecta", seguro: "segura", "rápido": "rápida", lento: "lenta"
+  };
+  const adjetivosPlural = {};
+  for (const [masc, fem] of Object.entries(adjetivos)) {
+    if (masc !== fem) adjetivosPlural[masc + "s"] = fem + "s";
+  }
+  const antesOs = {
+    nuevo: "nueva", antiguo: "antigua", primer: "primera", primero: "primera",
+    segundo: "segunda", tercero: "tercera", "último": "última",
+    "próximo": "próxima", mismo: "misma", propio: "propia", "único": "única"
+  };
+  const alternancia = (mapa) => Object.keys(mapa).sort((a, b) => b.length - a.length).join("|");
+  const trocar = (mapa, palavra) => caixaTradEspanhol(palavra, mapa[palavra.toLowerCase()] || palavra);
+
+  /* Quantificador + artigo: todos las OS -> todas las OS. */
+  out = out.replace(/\b(todos|algunos|unos)\s+las\s+OS\b/gi, (m, q) => trocar(determinantes, q) + " las OS");
+  out = out.replace(/\b(todo|algún)\s+la\s+OS\b/gi, (m, q) => trocar(determinantes, q) + " la OS");
+  /* Demonstrativo/artigo duplicado: este la OS -> esta OS; el la OS -> la OS. */
+  out = out.replace(/\b(el|este|ese|aquel|un|otro)\s+la\s+OS\b/gi, (m, d) => trocar(determinantes, d) + " OS");
+  out = out.replace(/\b(los|estos|esos|aquellos|otros)\s+las\s+OS\b/gi, (m, d) => trocar(determinantes, d) + " OS");
+  /* Contracoes masculinas: del/al OS -> de la/a la OS. */
+  out = out.replace(/\bdel\s+OS\b/gi, (m) => caixaTradEspanhol(m, "de la OS"));
+  out = out.replace(/\bal\s+OS\b/gi, (m) => caixaTradEspanhol(m, "a la OS"));
+  /* Determinante e adjetivo anteposto. */
+  out = out.replace(new RegExp("\\b(" + alternancia(determinantes) + ")\\s+OS\\b", "gi"),
+    (m, d) => trocar(determinantes, d) + " OS");
+  out = out.replace(new RegExp("\\b(" + alternancia(antesOs) + ")\\s+OS\\b", "gi"),
+    (m, a) => trocar(antesOs, a) + " OS");
+  /* Participo anteposto ao objeto: dejar abierto la OS -> dejar abierta la OS. */
+  out = out.replace(new RegExp("\\b(" + alternancia(adjetivos) + ")\\s+(la|las|esta|estas|esa|esas|aquella|aquellas|una|unas)\\s+OS\\b", "gi"),
+    (m, a, d) => trocar(adjetivos, a) + " " + d + " OS");
+  out = out.replace(new RegExp("\\b(" + alternancia(adjetivosPlural) + ")\\s+(las|estas|esas|aquellas|unas)\\s+OS\\b", "gi"),
+    (m, a, d) => trocar(adjetivosPlural, a) + " " + d + " OS");
+
+  /* Numero da fonte: OS pagas/prontas nao vira OS pagado/listo no singular. */
+  const pluralFonte = [
+    [/\bOS\s+prontas\b/i, "listas"], [/\bOS\s+pagas\b/i, "pagadas"],
+    [/\bOS\s+abertas\b/i, "abiertas"], [/\bOS\s+fechadas\b/i, "cerradas"],
+    [/\bOS\s+entregues\b/i, "entregadas"], [/\bOS\s+canceladas\b/i, "canceladas"],
+    [/\bOS\s+recusadas\b/i, "rechazadas"], [/\bOS\s+novas\b/i, "nuevas"],
+    [/\bOS\s+antigas\b/i, "antiguas"]
+  ];
+  for (const [regexFonte, femPlural] of pluralFonte) {
+    if (!regexFonte.test(fonte)) continue;
+    out = out.replace(new RegExp("\\bOS(\\s*[“\"'«]?\\s*)(" + alternancia(adjetivos) + ")\\b", "gi"),
+      (m, meio, a) => "OS" + meio + caixaTradEspanhol(a, femPlural));
+  }
+  /* Adjetivo/participo posposto, inclusive entre aspas. */
+  out = out.replace(new RegExp("\\bOS(\\s*[“\"'«]?\\s*)(" + alternancia(adjetivosPlural) + ")\\b", "gi"),
+    (m, meio, a) => "OS" + meio + trocar(adjetivosPlural, a));
+  out = out.replace(new RegExp("\\bOS(\\s*[“\"'«]?\\s*)(" + alternancia(adjetivos) + ")\\b", "gi"),
+    (m, meio, a) => "OS" + meio + trocar(adjetivos, a));
+  /* Copula/auxiliar: OS esta pagado, OS permanecera guardado. */
+  out = out.replace(new RegExp("\\b(OS\\s+(?:está|queda|permanece|fue|será|quedó|estaba|estará|quedará|permanecerá|seguirá|continuará)\\s+)(" + alternancia(adjetivos) + ")\\b", "gi"),
+    (m, antes, a) => antes + trocar(adjetivos, a));
+  /* Segundo adjetivo coordenado: OS lista y pagado -> OS lista y pagada. */
+  const femininos = [...new Set(Object.values(adjetivos))].sort((a, b) => b.length - a.length).join("|");
+  out = out.replace(new RegExp("\\b(OS(?:\\s+(?:está|queda|permanece|fue|será|quedó|estaba|estará|quedará|permanecerá|seguirá|continuará))?\\s+(?:" + femininos + "))\\s+(y|e)\\s+(" + alternancia(adjetivos) + ")\\b", "gi"),
+    (m, antes, conj, a) => antes + " " + conj + " " + trocar(adjetivos, a));
+
+  /* Determinante singular diante de adjetivo plural da OS. */
+  const femininosPlural = [...new Set(Object.values(adjetivosPlural))].sort((a, b) => b.length - a.length).join("|");
+  out = out.replace(new RegExp("\\b(la|esta|esa|aquella|una)\\s+OS(\\s+(?:" + femininosPlural + "|anteriores))\\b", "gi"),
+    (m, d, resto) => caixaTradEspanhol(d, { la: "las", esta: "estas", esa: "esas", aquella: "aquellas", una: "unas" }[d.toLowerCase()]) + " OS" + resto);
+  if (/\bOS\s+(?:anteriores|antigas|novas|prontas|pagas|abertas|fechadas)\b/i.test(fonte)) {
+    out = out.replace(/\b(la|esta|esa|aquella|una)\s+OS\s+(anterior|antigua|nueva|lista|pagada|abierta|cerrada)\b/gi,
+      (m, d, a) => caixaTradEspanhol(d, { la: "las", esta: "estas", esa: "esas", aquella: "aquellas", una: "unas" }[d.toLowerCase()]) + " OS " + (a.toLowerCase() === "anterior" ? caixaTradEspanhol(a, "anteriores") : a + "s"));
+  }
+  /* Artigo definido que a fonte tinha e a traducao perdeu. So ate a
+     diferenca de ocorrencias, para nao inserir artigo em rotulo generico. */
+  const definidos = [
+    [/\bdestas\s+OS\b/gi, /\bde\s+estas\s+OS\b/gi, /\bde\s+OS\b/gi, "de estas OS"],
+    [/\bdesta\s+OS\b/gi, /\bde\s+esta\s+OS\b/gi, /\bde\s+OS\b/gi, "de esta OS"],
+    [/\bdas\s+OS\b/gi, /\bde\s+las\s+OS\b/gi, /\bde\s+OS\b/gi, "de las OS"],
+    [/\bda\s+OS\b/gi, /\bde\s+la\s+OS\b/gi, /\bde\s+OS\b/gi, "de la OS"],
+    [/\bnas\s+OS\b/gi, /\ben\s+las\s+OS\b/gi, /\ben\s+OS\b/gi, "en las OS"],
+    [/\bna\s+OS\b/gi, /\ben\s+la\s+OS\b/gi, /\ben\s+OS\b/gi, "en la OS"],
+    [/(?<![A-Za-zÀ-ÿ0-9])às\s+OS\b/gi, /\ba\s+las\s+OS\b/gi, /\ba\s+OS\b/gi, "a las OS"],
+    [/(?<![A-Za-zÀ-ÿ0-9])à\s+OS\b/gi, /\ba\s+la\s+OS\b/gi, /\ba\s+OS\b/gi, "a la OS"]
+  ];
+  for (const [regexFonte, regexCerto, regexNu, substituto] of definidos) {
+    const faltam = contarRegexTrad(fonte, regexFonte) - contarRegexTrad(out, regexCerto);
+    if (faltam > 0) out = substituirAteTrad(out, regexNu, substituto, faltam);
+  }
+  return out;
+}
+
+function repararTermosProtegidos(orig, trad, idiomaDestino = "") {
   if (typeof orig !== "string" || typeof trad !== "string") return trad;
   const fonte = orig.trim();
   let out = trad.trim();
@@ -873,6 +1001,7 @@ function repararTermosProtegidos(orig, trad) {
     out = substituirAteTrad(out, /([\d][\d.,]*)\s*BRL\b/g, (m, valor) => "R$ " + valor, faltaDe("R$"));
     out = substituirAteTrad(out, /(?<![\d.,R$])([\d][\d.,]*)(?=\s+(?:bis|a|to|à)\s+[\d.,]+\s+R\$)/g, (m, valor) => "R$ " + valor, faltaDe("R$"));
   }
+  if (/^es(?:-|$)/i.test(String(idiomaDestino || ""))) out = repararGramaticaOsEspanhol(fonte, out);
   return out;
 }
 function mascararTermosProtegidos(texto) {
@@ -887,17 +1016,17 @@ function mascararTermosProtegidos(texto) {
   }
   return { texto: mascarado, termos };
 }
-function restaurarTermosProtegidos(texto, termos, original) {
+function restaurarTermosProtegidos(texto, termos, original, idiomaDestino = "") {
   const restaurado = String(texto || "").replace(/___(?:TERMO|TERM|TERME|BEGRIFF)_(\d+)___/g, (m, idx) => { /* __ozTradApiV21TermoPlaceholder20261215 */
     const termo = termos && termos[Number(idx)];
     return typeof termo === "string" ? termo : m;
   });
-  return repararTermosProtegidos(original, restaurado);
+  return repararTermosProtegidos(original, restaurado, idiomaDestino);
 }
-function repararItensPackTrad(itens) {
+function repararItensPackTrad(itens, idiomaDestino = "") {
   if (!itens || typeof itens !== "object") return itens;
   const out = {};
-  for (const [orig, trad] of Object.entries(itens)) out[orig] = typeof trad === "string" && REGEX_RAPIDO_TERMOS_TRAD.test(orig) ? repararTermosProtegidos(orig, trad) : trad;
+  for (const [orig, trad] of Object.entries(itens)) out[orig] = typeof trad === "string" && REGEX_RAPIDO_TERMOS_TRAD.test(orig) ? repararTermosProtegidos(orig, trad, idiomaDestino) : trad;
   return out;
 }
 
@@ -926,7 +1055,7 @@ async function traduzirGroqAI(texto, sourceLang, targetLang, env = {}) {
   const raw = (data.choices?.[0]?.message?.content || "").replace(/^"""\s*|\s*"""$/g, "").replace(/^["']|["']$/g, "").trim();
   if (!raw) throw new Error("Groq retornou resposta vazia");
   return {
-    textoTraduzido: restaurarTermosProtegidos(raw, mascGroq.termos, texto),
+    textoTraduzido: restaurarTermosProtegidos(raw, mascGroq.termos, texto, targetLang),
     transliteracao: null,
     idiomaDetectado: sourceLang !== "auto" ? sourceLang : "en",
     provedor: "groq-llama-3.3-70b"
@@ -963,7 +1092,7 @@ ${mascCf.texto}
       raw = raw.replace(/^"""\s*|\s*"""$/g, "").replace(/^["']|["']$/g, "").trim();
       if (raw) {
         return {
-          textoTraduzido: restaurarTermosProtegidos(raw, mascCf.termos, texto),
+          textoTraduzido: restaurarTermosProtegidos(raw, mascCf.termos, texto, targetLang),
           transliteracao: null,
           idiomaDetectado: sourceLang !== "auto" ? sourceLang : "en",
           provedor: "cloudflare-workers-ai"
@@ -995,7 +1124,7 @@ ${mascCf.texto}
         raw = raw.replace(/^"""\s*|\s*"""$/g, "").replace(/^["']|["']$/g, "").trim();
         if (raw) {
           return {
-            textoTraduzido: restaurarTermosProtegidos(raw, mascCf.termos, texto),
+            textoTraduzido: restaurarTermosProtegidos(raw, mascCf.termos, texto, targetLang),
             transliteracao: null,
             idiomaDetectado: sourceLang !== "auto" ? sourceLang : "en",
             provedor: "cloudflare-workers-ai"
@@ -1038,7 +1167,7 @@ async function traduzirOpenRouter(texto, sourceLang, targetLang, env = {}) {
   const raw = (data.choices?.[0]?.message?.content || "").replace(/^"""\s*|\s*"""$/g, "").replace(/^["']|["']$/g, "").trim();
   if (!raw) throw new Error("OpenRouter retornou resposta vazia");
   return {
-    textoTraduzido: restaurarTermosProtegidos(raw, mascOr.termos, texto),
+    textoTraduzido: restaurarTermosProtegidos(raw, mascOr.termos, texto, targetLang),
     transliteracao: null,
     idiomaDetectado: sourceLang !== "auto" ? sourceLang : "en",
     provedor: "openrouter-llama-8b"
@@ -1069,7 +1198,7 @@ async function traduzirBlocoGtx(texto, sourceLang, targetLang) {
     textoTraduzido = partes.join("");
   }
   const idiomaDetectado = data[2] || (sourceLang !== "auto" ? sourceLang : "desconhecido");
-  textoTraduzido = restaurarTermosProtegidos(textoTraduzido, mascGtx.termos, texto);
+  textoTraduzido = restaurarTermosProtegidos(textoTraduzido, mascGtx.termos, texto, targetLang);
   return {
     textoTraduzido,
     transliteracao,
@@ -1087,7 +1216,7 @@ async function traduzirFallback(texto, sourceLang, targetLang) {
   const data = await resp.json();
   if (data && data.responseData && data.responseData.translatedText) {
     return {
-      textoTraduzido: restaurarTermosProtegidos(data.responseData.translatedText, mascFb.termos, texto),
+      textoTraduzido: restaurarTermosProtegidos(data.responseData.translatedText, mascFb.termos, texto, targetLang),
       transliteracao: null,
       idiomaDetectado: sourceLang,
       provedor: "mymemory-fallback"
@@ -1155,7 +1284,7 @@ async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __o
           if (obj && !(obj.size && obj.size > 6 * 1024 * 1024)) {
             const dados = JSON.parse(await obj.text());
             const itens = dados && dados.itens && typeof dados.itens === "object" ? dados.itens : null;
-            if (itens) { const itensOk = repararItensPackTrad(itens); return { itens: itensOk, total: Object.keys(itensOk).length, atualizadoEm: dados.atualizadoEm || m.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: m.rev }; }
+            if (itens) { const itensOk = repararItensPackTrad(itens, para); return { itens: itensOk, total: Object.keys(itensOk).length, atualizadoEm: dados.atualizadoEm || m.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: m.rev }; }
           }
         }
       }
@@ -1164,7 +1293,7 @@ async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __o
       const dados = JSON.parse(await obj.text());
       const itensBrutos = dados && dados.itens && typeof dados.itens === "object" ? dados.itens : null;
       if (!itensBrutos) return null;
-      const itens = repararItensPackTrad(itensBrutos);
+      const itens = repararItensPackTrad(itensBrutos, para);
       return { itens, total: Object.keys(itens).length, atualizadoEm: dados.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: null };
     } catch (_) { return null; }
   })();
@@ -1237,10 +1366,10 @@ function fundirPackCompleto(de, para, novos, env = {}) {
           }
         }
         const itensAntesReparo = JSON.stringify(itens);
-        itens = repararItensPackTrad(itens);
+        itens = repararItensPackTrad(itens, para);
         let mudou = JSON.stringify(itens) !== itensAntesReparo;
         for (const [orig, tradBruta] of Object.entries(novos || {})) {
-          const trad = typeof tradBruta === "string" ? repararTermosProtegidos(orig, tradBruta) : tradBruta;
+          const trad = typeof tradBruta === "string" ? repararTermosProtegidos(orig, tradBruta, para) : tradBruta;
           if (!fraseSeguraPack(orig, trad, de, para)) continue;
           const o = orig.trim(), t = trad.trim();
           if (itens[o] !== t && Object.keys(itens).length < 20000) { itens[o] = t; mudou = true; }
@@ -1462,7 +1591,7 @@ async function traduzirTextoCompleto(texto, { de = "auto", para = "pt", env = {}
   const chaveCache = await gerarChaveHash(textoLimpo, sourceLang, targetLang);
   const cacheHit = (isFullHtmlDocument ? null : await buscarPackTraducao(chaveCache, sourceLang, targetLang, env)) || await buscarCacheKVouR2(chaveCache, isFullHtmlDocument, env);
   if (cacheHit) {
-    const textoFinal = restaurarTagsHtml(repararTermosProtegidos(textoLimpo, cacheHit.textoTraduzido), tags);
+    const textoFinal = restaurarTagsHtml(repararTermosProtegidos(textoLimpo, cacheHit.textoTraduzido, targetLang), tags);
     return {
       textoOriginal: raw,
       textoTraduzido: textoFinal,
@@ -1477,7 +1606,7 @@ async function traduzirTextoCompleto(texto, { de = "auto", para = "pt", env = {}
   if (!isFullHtmlDocument && textoLimpo.length <= 800) {
     try {
       const resBatch = await global1SecBatcher.enqueue(textoLimpo, sourceLang, targetLang, env);
-      resBatch.textoTraduzido = repararTermosProtegidos(textoLimpo, resBatch.textoTraduzido);
+      resBatch.textoTraduzido = repararTermosProtegidos(textoLimpo, resBatch.textoTraduzido, targetLang);
       const textoFinal = restaurarTagsHtml(resBatch.textoTraduzido, tags);
       const salvar1 = salvarTraducaoUnica(chaveCache, textoLimpo, resBatch.textoTraduzido, sourceLang, targetLang, false, env).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(salvar1); else await salvar1;
       return {
@@ -1558,7 +1687,7 @@ async function traduzirTextoCompleto(texto, { de = "auto", para = "pt", env = {}
       }
     }
   }
-  traduzidoLimpo = repararTermosProtegidos(textoLimpo, traduzidoLimpo);
+  traduzidoLimpo = repararTermosProtegidos(textoLimpo, traduzidoLimpo, targetLang);
   const textoTraduzidoFinal = restaurarTagsHtml(traduzidoLimpo, tags);
   const salvar2 = salvarTraducaoUnica(chaveCache, textoLimpo, traduzidoLimpo, sourceLang, targetLang, isFullHtmlDocument, env).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(salvar2); else await salvar2;
   return {
@@ -1604,7 +1733,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
     const doCompleto = packCompleto && packCompleto.itens ? packCompleto.itens[txt.trim()] : null;
     const doPack = (typeof doCompleto === "string" && doCompleto) ? doCompleto : (pack && pack[chaves[i]]);
     const valorBruto = (typeof doLocal === "string" && doLocal) ? doLocal : doPack;
-    const valor = typeof valorBruto === "string" && valorBruto ? repararTermosProtegidos(txt, valorBruto) : valorBruto;
+    const valor = typeof valorBruto === "string" && valorBruto ? repararTermosProtegidos(txt, valorBruto, targetLang) : valorBruto;
     if (typeof valor === "string" && valor && valor !== valorBruto && traducaoValidaCache(txt, valor, sourceLang, targetLang)) novosPack[txt.trim()] = valor;
     if (typeof valor === "string" && valor && traducaoValidaCache(txt, valor, sourceLang, targetLang)) {
       resultadosUnicos[i] = { textoOriginal: txt, textoTraduzido: valor, idiomaOrigem: sourceLang, idiomaDestino: targetLang, provedor: doLocal ? "memory-ram-edge" : "cloudflare-r2-pack", cached: true, inalterado: valor === txt.trim() };
@@ -1636,7 +1765,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
       const hitBruto = bulkKvOk
         ? (localCacheMap.has(chaves[i]) ? { textoTraduzido: localCacheMap.get(chaves[i]), fonte: shardHitsMap.has(chaves[i]) ? "cloudflare-r2-shard" : "cloudflare-kv" } : (r2FallbackUsados++ < 25 && env && env.TRADUCOES_R2 ? await env.TRADUCOES_R2.get(`trad/${chaves[i]}.txt`).then(async (o) => o ? { textoTraduzido: await o.text(), fonte: "cloudflare-r2" } : null).catch(() => null) : null)) /* __ozTradApiV12CotaKv20261215 R2 e o fallback da cota KV */
         : await buscarCacheKVouR2(chaves[i], false, env).catch(() => null);
-      if (hitBruto && typeof hitBruto.textoTraduzido === "string") hitBruto.textoTraduzido = repararTermosProtegidos(unicos[i], hitBruto.textoTraduzido);
+      if (hitBruto && typeof hitBruto.textoTraduzido === "string") hitBruto.textoTraduzido = repararTermosProtegidos(unicos[i], hitBruto.textoTraduzido, targetLang);
       const hit = hitBruto && traducaoValidaCache(unicos[i], hitBruto.textoTraduzido, sourceLang, targetLang) ? hitBruto : null; /* __ozTradShardPackAntiInjection20261215 ignora cache envenenado (placeholder/igual-PT/alucinado) */
       if (hitBruto && !hit) stats.rejeitadosCache++;
       if (hit) {
@@ -1652,7 +1781,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
   const registrarTraducao = (i, trad, provedor) => {
     const original = unicos[i];
     const limpaBruta = typeof trad === "string" ? trad.trim() : "";
-    const reparada = limpaBruta ? repararTermosProtegidos(original, limpaBruta) : "";
+    const reparada = limpaBruta ? repararTermosProtegidos(original, limpaBruta, targetLang) : "";
     const limpa = reparada && traducaoValidaCache(original, reparada, sourceLang, targetLang) ? reparada : ""; /* __ozTradShardPackAntiInjection20261215 placeholder/alucinacao do provedor nao salva nem conta */
     const final = limpa || original;
     resultadosUnicos[i] = { textoOriginal: original, textoTraduzido: final, idiomaOrigem: sourceLang, idiomaDestino: targetLang, provedor: limpa ? provedor : "raw", cached: false, inalterado: final === original.trim() };
@@ -1722,7 +1851,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
           if (m) parsed[parseInt(m[1], 10)] = m[2].trim();
         }
         restantesRaw.forEach((idx, j) => {
-          if (parsed[j] && parsed[j] !== unicos[idx].trim()) registrarTraducao(idx, restaurarTermosProtegidos(parsed[j], mascAiLote[j].termos, unicos[idx]), "cloudflare-workers-ai-batch");
+          if (parsed[j] && parsed[j] !== unicos[idx].trim()) registrarTraducao(idx, restaurarTermosProtegidos(parsed[j], mascAiLote[j].termos, unicos[idx], targetLang), "cloudflare-workers-ai-batch");
         });
       } catch (_) {}
     }
@@ -1879,7 +2008,7 @@ var worker_default = {
       return jsonErr(405, "METHOD_NOT_ALLOWED", "Metodo nao permitido.");
     }
     if (path === "/health" || path === "/api/health") {
-      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v24", kvEscrita: "desligada-somente-leitura", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
+      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v25", kvEscrita: "desligada-somente-leitura", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true, gramaticaOsEspanhol: true }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
     }
     const rotaValida = path === "/" || path === "/api/translate" || path === "/api/traduzir" || path === "/api/traduzir/idiomas" || path === "/api/translate/languages" || /^\/api\/(?:translate|traduzir)\/[a-zA-Z-]+$/.test(path);
     if (!rotaValida) return jsonErr(404, "NOT_FOUND", "Rota nao encontrada.");
@@ -1894,7 +2023,7 @@ var worker_default = {
       for (const item of catalogo) idiomasFiltrados[item.codigo] = item.nome;
       return new Response(JSON.stringify({
         ok: true,
-        versao: "20261215-pack-borda-v24",
+        versao: "20261215-pack-borda-v25",
         busca: busca || null,
         totalIdiomas: catalogo.length,
         idiomas: busca ? idiomasFiltrados : NOMES_IDIOMAS,
@@ -1925,7 +2054,7 @@ var worker_default = {
       if (perfilPack === null) return jsonErr(400, "PERFIL_INVALIDO", "perfil deve ser completo, estatico ou mini.");
       const vPackBruto = url.searchParams.get("v") || "1";
       const vPack = /^\d{1,12}$/.test(vPackBruto) ? vPackBruto : "1"; /* __ozTrad304Borda20261215 v so digitos: anti cache-bust */
-      const cacheUrl = new URL(request.url); cacheUrl.search = "?de=" + encodeURIComponent(dePack) + "&para=" + encodeURIComponent(paraPack) + "&v=" + vPack + "-termos17" + (perfilPack ? "&perfil=" + perfilPack : "");
+      const cacheUrl = new URL(request.url); cacheUrl.search = "?de=" + encodeURIComponent(dePack) + "&para=" + encodeURIComponent(paraPack) + "&v=" + vPack + "-termos25os" + (perfilPack ? "&perfil=" + perfilPack : "");
       cacheReqPack = new Request(cacheUrl.toString());
       const inmPack = request.headers.get("if-none-match");
       const agendarRevalPack = (revCache) => {
