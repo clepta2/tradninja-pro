@@ -1,4 +1,6 @@
-var __name = (target, value) => Object.defineProperty(target, "name", { value, configurable: true });
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
 // safecheck.js
 var VERBOS_RESET = /* @__PURE__ */ new Set([
   "ignore",
@@ -1024,11 +1026,25 @@ function restaurarTermosProtegidos(texto, termos, original, idiomaDestino = "") 
   });
   return repararTermosProtegidos(original, restaurado, idiomaDestino);
 }
-function repararItensPackTrad(itens, idiomaDestino = "") {
+function repararPlaceholdersTrad(orig, trad) { /* __ozTradPlaceholderNome20261216 {valor} nao vira {value} */
+  if (typeof orig !== "string" || typeof trad !== "string" || orig.indexOf("{") < 0) return trad;
+  const phOrig = orig.match(/\{[A-Za-z][\w]*\}/g) || [];
+  const phTrad = trad.match(/\{[A-Za-z][\w]*\}/g) || [];
+  if (!phOrig.length || phOrig.length !== phTrad.length) return trad;
+  let i = 0;
+  return trad.replace(/\{[A-Za-z][\w]*\}/g, () => phOrig[i++]);
+}
+function repararItensPackTrad(itens, idiomaDestino = "") { /* __ozTradCpu10ms20261216 no lugar, sem copia */
   if (!itens || typeof itens !== "object") return itens;
-  const out = {};
-  for (const [orig, trad] of Object.entries(itens)) out[orig] = typeof trad === "string" && REGEX_RAPIDO_TERMOS_TRAD.test(orig) ? repararTermosProtegidos(orig, trad, idiomaDestino) : trad;
-  return out;
+  for (const orig in itens) {
+    const trad = itens[orig];
+    if (typeof trad !== "string") continue;
+    let t = trad;
+    if (orig.indexOf("{") >= 0) t = repararPlaceholdersTrad(orig, t);
+    if (REGEX_RAPIDO_TERMOS_TRAD.test(orig)) t = repararTermosProtegidos(orig, t, idiomaDestino);
+    if (t !== trad) itens[orig] = t;
+  }
+  return itens;
 }
 
 async function traduzirGroqAI(texto, sourceLang, targetLang, env = {}) {
@@ -1268,6 +1284,13 @@ async function buscarPackTraducao(chave, de, para, env = {}) {
    segunda vez rapida. Frase nova traduzida em lote funde no pack. */
 var packCompletoMap = /* @__PURE__ */ new Map();
 var packFusaoChain = /* @__PURE__ */ new Map();
+var fusaoPackAtivas = 0; var fusaoPackFila = []; var espelhoV2Ultimo = new Map(); /* __ozTradCarga1102MergeCache20261216 */ /* __ozTradCarga1102Cards20261216 teto global de merges */
+function comLimiteFusaoPack(fn) {
+  return new Promise((resolve, reject) => {
+    const run = async () => { fusaoPackAtivas++; try { resolve(await fn()); } catch (e) { reject(e); } finally { fusaoPackAtivas--; const next = fusaoPackFila.shift(); if (next) next(); } };
+    if (fusaoPackAtivas < 2) run(); else fusaoPackFila.push(run);
+  });
+}
 async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __ozTradPack503Estabilidade20261215 */
   /* __ozTradApiV14PackVersionado20261215 manifest v3 -> revisao imutavel;
      fallback objeto v2 legado. */
@@ -1285,7 +1308,7 @@ async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __o
           if (obj && !(obj.size && obj.size > 6 * 1024 * 1024)) {
             const dados = JSON.parse(await obj.text());
             const itens = dados && dados.itens && typeof dados.itens === "object" ? dados.itens : null;
-            if (itens) { const itensOk = repararItensPackTrad(itens, para); return { itens: itensOk, total: Object.keys(itensOk).length, atualizadoEm: dados.atualizadoEm || m.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: m.rev }; }
+            if (itens) { const itensOk = repararItensPackTrad(itens, para); return { itens: itensOk, total: dados.total || 0, /* __ozTradCpu10ms20261216 */ atualizadoEm: dados.atualizadoEm || m.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: m.rev }; }
           }
         }
       }
@@ -1295,7 +1318,7 @@ async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __o
       const itensBrutos = dados && dados.itens && typeof dados.itens === "object" ? dados.itens : null;
       if (!itensBrutos) return null;
       const itens = repararItensPackTrad(itensBrutos, para);
-      return { itens, total: Object.keys(itens).length, atualizadoEm: dados.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: null };
+      return { itens, total: dados.total || 0, atualizadoEm: dados.atualizadoEm || null, /* __ozTradCpu10ms20261216 */ etag: obj.httpEtag || obj.etag || null, rev: null };
     } catch (_) { return null; }
   })();
   const registro = { expira: Date.now() + 10 * 60 * 1000, promise, revHint }; /* __ozTradPack503Estabilidade20261215 */
@@ -1306,42 +1329,100 @@ async function carregarPackCompleto(de, para, env = {}, revHint = null) { /* __o
 /* __ozTradShardPackAntiInjection20261215 trava de qualidade: traducao com
    placeholder ___TAG_n___/alucinada nao serve do cache nem entra no
    shard/pack; hit de shard limpo promove, sujo vira miss e retraduz. */
+/* __ozTradCoberturaProtegidoPrecoLonga20261216 cobertura: protegido identico, preco generico e frase longa fixa
+   entram no pack; dado do usuario (produto/pessoa/e-mail/CPF) continua fora. */
+function palavrasRestoTrad(texto) {
+  let resto = String(texto || "");
+  for (const def of TERMOS_PROTEGIDOS_TRAD) resto = resto.replace(def.fonte, " ");
+  resto = resto.replace(/\{[A-Za-z][\w]*\}/g, " ").replace(/[\d.,]+/g, " ");
+  return resto.toLowerCase().match(/[a-zà-ÿ]+/g) || [];
+}
+function somenteProtegidosTrad(orig, trad) {
+  const o = String(orig || "").trim(), t = String(trad || "").trim();
+  return !!o && !!t && REGEX_RAPIDO_TERMOS_TRAD.test(o) &&
+    palavrasRestoTrad(o).length === 0 && palavrasRestoTrad(t).length === 0;
+}
+function identicoAceitavelTrad(orig, trad, de, para) {
+  const o = String(orig || "").trim(), t = String(trad || "").trim();
+  if (!o || o !== t) return false;
+  const cognatosEs = new Set(["pedidos", "registrados", "registradas", "nota", "notas",
+    "autorizadas", "autorizados", "total", "valor", "cliente", "clientes", "digital",
+    "manual", "online", "status", "via", "de", "por", "para", "en", "tipo", "tipos", "lista"]);
+  if (REGEX_RAPIDO_TERMOS_TRAD.test(o) && palavrasRestoTrad(o).every((p) => cognatosEs.has(p))) return true;
+  if (/^es(?:-|$)/i.test(String(para || ""))) {
+    const palavras = o.replace(/\{[A-Za-z][\w]*\}/g, " ").toLowerCase().match(/[a-zà-ÿ]+/g) || [];
+    if (palavras.length && palavras.every((p) => cognatosEs.has(p))) return true;
+  }
+  return false;
+}
+function frasePrecoGenericaTrad(orig, trad) {
+  const o = String(orig || "").trim(), t = String(trad || "").trim();
+  if (!/R\$\s*(?:[\d.,]+|\{[A-Za-z][\w]*\})/.test(o)) return false;
+  const valores = (s) => (s.match(/R\$\s*([\d.,]+)/g) || []).map((v) => v.replace(/\D/g, "").replace(/^0+(?=\d)/, ""));
+  const vo = valores(o), vt = valores(t);
+  if (vo.length !== vt.length || vo.some((v, i) => v !== vt[i])) return false;
+  const genericas = new Set(["preço", "preco", "valor", "total", "subtotal", "desconto",
+    "acréscimo", "acrescimo", "taxa", "mensal", "anual", "mês", "mes", "ano", "unidade",
+    "un", "por", "a", "partir", "de", "do", "da", "em", "terminar", "inteiro", "mais",
+    "próximo", "proximo", "exemplo", "ex", "venda", "compra", "custo", "lucro", "margem",
+    "mínimo", "minimo", "máximo", "maximo", "plano", "assinatura", "cobrança", "cobranca",
+    "pagamento", "entrada", "parcela", "parcelas", "vezes", "x", "cada", "apenas",
+    "somente", "até", "ate", "desde", "entre", "e", "ou", "com", "sem", "no", "na",
+    "nos", "nas", "ao", "aos", "à", "às", "dia", "dias", "semana", "semanas", "cliente",
+    "loja", "produto", "serviço", "servico"]);
+  return palavrasRestoTrad(o).every((p) => genericas.has(p));
+}
 function traducaoValidaCache(orig, trad, de, para) {
   if (typeof orig !== "string" || typeof trad !== "string") return false;
   const o = orig.trim(), t = trad.trim();
   if (!o || !t) return false;
   const placeholders = (s) => (s.match(/___[A-Z]+_\d+___/g) || []).length;
   if (placeholders(t) > placeholders(o)) return false;
+  const phO = o.match(/\{[A-Za-z][\w]*\}/g) || []; /* __ozTradPlaceholderNome20261216 mesmos nomes */
+  const phT = t.match(/\{[A-Za-z][\w]*\}/g) || [];
+  if (phO.length !== phT.length || phO.some((p) => !phT.includes(p))) return false;
   if (/<script/i.test(t) && !/<script/i.test(o)) return false;
-  if (t.length > 4800 || t.length > o.length * 3 + 240) return false;
-  if (faltamTermosProtegidos(o, t).length) return false;
-  if (de && para && de.split("-")[0] !== para.split("-")[0] && t === o && typeof parecePortuguesNaoTraduzido === "function" && parecePortuguesNaoTraduzido(o)) return false;
+  if (t.length > 7200 || t.length > o.length * 3 + 240) return false; /* __ozTradCoberturaProtegidoPrecoLonga20261216 frase longa */
+  if (REGEX_RAPIDO_TERMOS_TRAD.test(o) && faltamTermosProtegidos(o, t).length) return false; /* __ozTradCpu10ms20261216 */
+  if (de && para && de.split("-")[0] !== para.split("-")[0] && t === o && typeof parecePortuguesNaoTraduzido === "function" && parecePortuguesNaoTraduzido(o) && !identicoAceitavelTrad(o, t, de, para) && !somenteProtegidosTrad(o, t)) return false; /* __ozTradCoberturaProtegidoPrecoLonga20261216 */
   return true;
 }
 function fraseSeguraPack(orig, trad, de, para) {
   if (typeof orig !== "string" || typeof trad !== "string") return false;
   const o = orig.trim(), t = trad.trim();
-  if (o.length < 2 || o.length > 2400 || !t || t.length > 4800) return false; /* __ozTradApiV14PackVersionado20261215 */
-  if (/@|https?:|www\./i.test(o) || /<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(o) || /<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(t)) return false;
-  if (faltamTermosProtegidos(o, t).length) return false; /* termo protegido perdido nunca entra no pack */
+  if (o.length < 2 || o.length > 4800 || !t || t.length > 7200) return false; /* __ozTradApiV14PackVersionado20261215 */ /* __ozTradCoberturaProtegidoPrecoLonga20261216 frase longa */
+  if (/<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(o) || /<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(t)) return false;
+  if (REGEX_RAPIDO_TERMOS_TRAD.test(o) && faltamTermosProtegidos(o, t).length) return false; /* __ozTradCpu10ms20261216 */ /* termo protegido perdido nunca entra no pack */
   /* __ozTradDadoUsuario20261215 dado do usuario nunca entra no pack */
-  if (o.length >= 50 && o.split(/\s+/).length >= 8) return true; /* frase longa = texto fixo de tela/ajuda, mesmo com exemplo R$/teste/modelo */
+  if (somenteProtegidosTrad(o, t) || identicoAceitavelTrad(o, t, de, para)) return true; /* __ozTradCoberturaProtegidoPrecoLonga20261216 PDV/SEFAZ/cognato identico fecha cobertura */
+  if (frasePrecoGenericaTrad(o, t)) { /* __ozTradCoberturaProtegidoPrecoLonga20261216 preco generico de tela, sem nome de produto/pessoa */
+    if (t === o && de.split("-")[0] !== para.split("-")[0] && palavrasRestoTrad(o).some((p) => p !== "un" && p !== "x")) return false;
+    return true;
+  }
+  if (o.length >= 50 && o.split(/\s+/).length >= 8) { /* frase longa = texto fixo de tela/ajuda, mesmo com exemplo R$/teste/modelo */
+    if (/[\w.+-]+@[\w-]+\.[\w.-]+/.test(o)) return false; /* e-mail real nunca no pack publico */
+    if (/(?:https?:|www\.|\b[a-z0-9-]+\.(?:com|br|net|org|io|dev)\b)/i.test(o) && !/(?:app\.)?ozpro\.com\.br/i.test(o)) return false;
+    if (/\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\(\d{2}\)\s?9?\d{4}[- ]?\d{4}/.test(o)) return false;
+    if (t === o && de.split("-")[0] !== para.split("-")[0] && typeof parecePortuguesNaoTraduzido === "function" && parecePortuguesNaoTraduzido(o)) return false;
+    return true;
+  }
+  if (/@|https?:|www\./i.test(o)) return false;
   if (/\b(teste|test)\b/i.test(o)) return false;
   if (/^[A-ZÀ-Þ]{2,5}$/.test(o)) return false;
   if (o.split(/\s+/).some((tok) => /^[A-Za-zÀ-ÿ]{1,8}[-_.\/#]?\d[\w\-.\/]*$/.test(tok) || /^\d+[A-Za-zÀ-ÿ]/.test(tok))) return false;
   if (/R\$\s*[\d.,]+|\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\(\d{2}\)\s?9?\d{4}[- ]?\d{4}/.test(o)) return false;
-  if (de.split("-")[0] !== para.split("-")[0] && t === o && typeof parecePortuguesNaoTraduzido === "function" && parecePortuguesNaoTraduzido(o)) return false;
+  if (de.split("-")[0] !== para.split("-")[0] && t === o && typeof parecePortuguesNaoTraduzido === "function" && parecePortuguesNaoTraduzido(o) && !identicoAceitavelTrad(o, t, de, para)) return false; /* __ozTradCoberturaProtegidoPrecoLonga20261216 */
   return true;
 }
 
 /* __ozTradApiSemApagarRevisoes_20261215 revisoes R2: manter tudo, apagar desligado por decisao do jeferson; alerta perto de 10 GB via cron. */
-function fundirPackCompleto(de, para, novos, env = {}) {
+function fundirPackCompletoAgora(de, para, novos, env = {}) { /* __ozTradMergeCoalescido20261216 */
   /* __ozTradApiV14PackVersionado20261215 merge sem perda: revisao imutavel
      + manifest com onlyIf etagMatches; conflito relê e une de novo. */
   if (!env || !env.TRADUCOES_R2 || typeof env.TRADUCOES_R2.put !== "function") return Promise.resolve();
   const chave = de + ":" + para;
   const anterior = packFusaoChain.get(chave) || Promise.resolve();
-  const tarefa = anterior.then(async () => {
+  const tarefa = anterior.then(() => comLimiteFusaoPack(async () => { /* __ozTradCarga1102Cards20261216 */
     const baseV3 = "trad-pack/v3/" + de + "-" + para + "/";
     for (let tentativa = 0; tentativa < 6; tentativa++) {
       try {
@@ -1352,10 +1433,15 @@ function fundirPackCompleto(de, para, novos, env = {}) {
           const m = JSON.parse(await man.text());
           if (m && m.rev) {
             revAtual = m.rev;
-            const obj = await env.TRADUCOES_R2.get(baseV3 + m.rev + ".json");
-            if (obj && !(obj.size && obj.size > 6 * 1024 * 1024)) {
-              const dados = JSON.parse(await obj.text());
-              if (dados && dados.itens && typeof dados.itens === "object") itens = dados.itens;
+            const registroCache = packCompletoMap.get(chave); /* __ozTradCarga1102MergeCache20261216 reaproveita parse do isolate */
+            const cachePack = registroCache ? await registroCache.promise.catch(() => null) : null;
+            if (cachePack && cachePack.rev === revAtual && cachePack.itens) itens = { ...cachePack.itens };
+            else {
+              const obj = await env.TRADUCOES_R2.get(baseV3 + m.rev + ".json");
+              if (obj && !(obj.size && obj.size > 6 * 1024 * 1024)) {
+                const dados = JSON.parse(await obj.text());
+                if (dados && dados.itens && typeof dados.itens === "object") itens = dados.itens;
+              }
             }
           }
         }
@@ -1366,40 +1452,66 @@ function fundirPackCompleto(de, para, novos, env = {}) {
             if (dados && dados.itens && typeof dados.itens === "object") itens = dados.itens;
           }
         }
-        const itensAntesReparo = JSON.stringify(itens);
-        itens = repararItensPackTrad(itens, para);
-        let mudou = JSON.stringify(itens) !== itensAntesReparo;
+        let mudou = false; /* __ozTradCarga1102Cards20261216 sem reparo/stringify do pack inteiro a cada merge; reparo na leitura */
+        let totalItensMerge = Object.keys(itens).length;
         for (const [orig, tradBruta] of Object.entries(novos || {})) {
           const trad = typeof tradBruta === "string" ? repararTermosProtegidos(orig, tradBruta, para) : tradBruta;
           if (!fraseSeguraPack(orig, trad, de, para)) continue;
           const o = orig.trim(), t = trad.trim();
-          if (itens[o] !== t && Object.keys(itens).length < 20000) { itens[o] = t; mudou = true; }
+          if (itens[o] !== t && totalItensMerge < 20000) { if (!(o in itens)) totalItensMerge++; itens[o] = t; mudou = true; } /* __ozTradCarga1102Cards20261216 */
         }
         if (!mudou && revAtual) return;
         const agora = Date.now();
         const rev = agora.toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-        const payload = JSON.stringify({ versao: "20261215-pack-versionado-v3", de, para, rev, baseRev: revAtual, total: Object.keys(itens).length, atualizadoEm: agora, itens });
+        const payload = JSON.stringify({ versao: "20261215-pack-versionado-v3", de, para, rev, baseRev: revAtual, total: totalItensMerge, atualizadoEm: agora, itens }); /* __ozTradCpu10ms20261216 */
         if (payload.length > 6 * 1024 * 1024) return;
         if (!podeEscreverR2(2)) return;
         await env.TRADUCOES_R2.put(baseV3 + rev + ".json", payload, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
-        const manifest = JSON.stringify({ versao: "20261215-pack-manifest-v3", de, para, rev, total: Object.keys(itens).length, atualizadoEm: agora });
+        const manifest = JSON.stringify({ versao: "20261215-pack-manifest-v3", de, para, rev, total: totalItensMerge, atualizadoEm: agora }); /* __ozTradCpu10ms20261216 */
         const trocou = await env.TRADUCOES_R2.put(baseV3 + "manifest.json", manifest, {
           httpMetadata: { contentType: "application/json; charset=utf-8" },
           onlyIf: manEtag ? { etagMatches: manEtag } : { etagDoesNotMatch: "*" }
         });
         if (!trocou) continue; /* outro isolate venceu: reler manifest e unir sem perder */
-        packCompletoMap.delete(chave);
-        try { /* espelho v2 best-effort p/ rollback e leitor antigo */
-          if (podeEscreverR2(1)) await env.TRADUCOES_R2.put("trad-pack/v2/" + de + "-" + para + ".json",
-            JSON.stringify({ versao: "20261215-pack-completo-v2", de, para, total: Object.keys(itens).length, atualizadoEm: agora, itens }),
-            { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+        packCompletoMap.set(chave, { expira: Date.now() + 10 * 60 * 1000, revHint: rev, promise: Promise.resolve({ itens, total: totalItensMerge, atualizadoEm: agora, etag: null, rev }) }); /* __ozTradCarga1102MergeCache20261216 cache local atualizado, sem reparse */
+        limitarMapaPack(packCompletoMap, 6);
+        try { /* espelho v2 best-effort p/ rollback e leitor antigo, no maximo 1x/120s por idioma */
+          if (Date.now() - (espelhoV2Ultimo.get(chave) || 0) > 120000 && podeEscreverR2(1)) { espelhoV2Ultimo.set(chave, Date.now()); await env.TRADUCOES_R2.put("trad-pack/v2/" + de + "-" + para + ".json",
+            JSON.stringify({ versao: "20261215-pack-completo-v2", de, para, total: totalItensMerge, atualizadoEm: agora, itens }),
+            { httpMetadata: { contentType: "application/json; charset=utf-8" } }); }
         } catch (_) {}
         return;
       } catch (_) { return; }
     }
-  });
+  }));
   packFusaoChain.set(chave, tarefa.catch(() => {}));
+  tarefa.catch(() => {}).finally(() => { if (packFusaoChain.get(chave) === tarefa) packFusaoChain.delete(chave); }); /* __ozTradCarga1102Cards20261216 */
   return tarefa;
+}
+var packFusaoPendente = new Map(); /* __ozTradMergeCoalescido20261216 acumula 3s por idioma */
+function fundirPackCompleto(de, para, novos, env = {}) {
+  if (!env || !env.TRADUCOES_R2 || typeof env.TRADUCOES_R2.put !== "function") return Promise.resolve();
+  const chave = de + ":" + para;
+  let pendente = packFusaoPendente.get(chave);
+  if (!pendente) {
+    pendente = { novos: {}, env, espera: [] };
+    packFusaoPendente.set(chave, pendente);
+    pendente.timer = setTimeout(() => {
+      if (packFusaoPendente.get(chave) === pendente) packFusaoPendente.delete(chave);
+      fundirPackCompletoAgora(de, para, pendente.novos, pendente.env)
+        .then(() => pendente.espera.forEach((r) => r()), () => pendente.espera.forEach((r) => r()));
+    }, 3000);
+  }
+  Object.assign(pendente.novos, novos || {});
+  pendente.env = env;
+  const promessa = new Promise((resolve) => pendente.espera.push(resolve));
+  if (Object.keys(pendente.novos).length >= 200 && pendente.timer) {
+    clearTimeout(pendente.timer); pendente.timer = null;
+    if (packFusaoPendente.get(chave) === pendente) packFusaoPendente.delete(chave);
+    fundirPackCompletoAgora(de, para, pendente.novos, pendente.env)
+      .then(() => pendente.espera.forEach((r) => r()), () => pendente.espera.forEach((r) => r()));
+  }
+  return promessa;
 }
 
 async function gerarChaveHash(texto, de, para) {
@@ -1428,7 +1540,7 @@ async function buscarCacheKVouR2(chave, isPagina = false, env = {}) {
   /* __ozTradApiV10KvPack20261215 KV primeiro (pagina: R2 primeiro); o outro so se o primario falhar */
   const hitParalelo = isPagina ? (await buscaR2() || await buscaKv()) : (await buscaKv() || await buscaR2());
   if (hitParalelo) {
-    if (localCacheMap.size > 2e4) localCacheMap.delete(localCacheMap.keys().next().value);
+    if (localCacheMap.size > 4e3) localCacheMap.delete(localCacheMap.keys().next().value);
     localCacheMap.set(chave, hitParalelo.textoTraduzido);
     return hitParalelo;
   }
@@ -1444,7 +1556,7 @@ async function buscarCacheKVouR2(chave, isPagina = false, env = {}) {
       if (resp.ok) {
         const val = await resp.text();
         if (val) {
-          if (localCacheMap.size > 2e4) localCacheMap.delete(localCacheMap.keys().next().value); localCacheMap.set(chave, val);
+          if (localCacheMap.size > 4e3) localCacheMap.delete(localCacheMap.keys().next().value); localCacheMap.set(chave, val);
           return { textoTraduzido: val, fonte: "cloudflare-kv" };
         }
       }
@@ -1514,7 +1626,7 @@ async function salvarShardLote(de, para, mapa, env) {
     shardChain.set(chaveObj, tarefa.catch(() => {}));
     return tarefa;
   });
-  await Promise.allSettled(tarefas);
+  for (let i = 0; i < tarefas.length; i += 4) await Promise.allSettled(tarefas.slice(i, i + 4)); /* __ozTradCarga1102Cards20261216 escrita shard conc. 4 */
   return { shards: Object.keys(porShard).length, salvos };
 }
 async function buscarShardLote(de, para, chavesArr, env) {
@@ -1523,7 +1635,7 @@ async function buscarShardLote(de, para, chavesArr, env) {
   const porShard = {};
   for (const chave of chavesArr || []) (porShard[shardDeChave(chave)] = porShard[shardDeChave(chave)] || []).push(chave);
   const shards = Object.entries(porShard).slice(0, 24); /* teto de leituras R2 por lote */
-  await Promise.all(shards.map(async ([sh, chaves]) => {
+  for (let si = 0; si < shards.length; si += 6) await Promise.all(shards.slice(si, si + 6).map(async ([sh, chaves]) => { /* __ozTradCarga1102Cards20261216 leitura shard conc. 6 */
     try {
       const obj = await env.TRADUCOES_R2.get("trad-shard/v1/" + de + "-" + para + "/" + sh + ".json");
       if (!obj || (obj.size && obj.size > 2 * 1024 * 1024)) return;
@@ -1544,7 +1656,7 @@ async function salvarCacheKVouR2(chave, textoTraduzido, isPagina = false, env = 
      nem via REST. Duravel = R2 (pack/shard/pagina), com orcamento diario. */
   if (!chave || !textoTraduzido) return;
   localCacheMap.set(chave, textoTraduzido);
-  if (localCacheMap.size > 2e4) localCacheMap.delete(localCacheMap.keys().next().value);
+  if (localCacheMap.size > 4e3) localCacheMap.delete(localCacheMap.keys().next().value);
   if (env && env.TRADUCOES_R2 && typeof env.TRADUCOES_R2.put === "function") {
     try {
       if (isPagina) {
@@ -1724,7 +1836,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
     if (!indiceUnico.has(chaveTexto)) { indiceUnico.set(chaveTexto, unicos.length); unicos.push(chaveTexto); }
   }
   const resultadosUnicos = new Array(unicos.length).fill(null);
-  const chaves = await Promise.all(unicos.map((txt) => gerarChaveHash(txt.trim(), sourceLang, targetLang)));
+  const chaves = new Array(unicos.length).fill(null); /* __ozTradCpu10ms20261216 hash so p/ faltantes */
   const stats = { cacheHits: 0, cacheMisses: 0, packHits: 0, kvHits: 0, r2Hits: 0, localHits: 0, salvosPack: 0, kvTentados: 0, salvosShard: 0, shardsR2: 0, kvEscritas: 0, promovidosShard: 0, rejeitadosCache: 0, provedorChamadas: 0, unicos: unicos.length };
   const packCompleto = await carregarPackCompleto(sourceLang, targetLang, env); const pack = packCompleto ? null : await carregarPackTraducoes(sourceLang, targetLang, env); /* __ozTradApiV11Cognato20261215 v2 dispensa v1: 1 R2+parse a menos no isolate frio */ /* __ozTradApiV10KvPack20261215 lote enxerga o pack completo v2, nao so o v1 */
   const faltamCache = [];
@@ -1741,6 +1853,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
       stats.cacheHits++; if (doLocal) stats.localHits++; else stats.packHits++;
     } else faltamCache.push(i);
   });
+  await Promise.all(faltamCache.map(async (i) => { chaves[i] = await gerarChaveHash(unicos[i].trim(), sourceLang, targetLang); })); /* __ozTradCpu10ms20261216 */
   /* Cache individual so para o que nao esta no pack, concorrencia limitada. */
   const faltamProvedor = [];
   let bulkKvOk = false;
@@ -1761,10 +1874,10 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
     for (const [k, v] of shardHitsMap) localCacheMap.set(k, v);
   } catch (_) {}
   let r2FallbackUsados = 0; /* __ozTradApiV13SemEscritaKv20261215 shard R2 antes do trad/ legado */
-  for (let inicio = 0; inicio < faltamCache.length; inicio += 25) {
-    await Promise.all(faltamCache.slice(inicio, inicio + 25).map(async (i) => {
+  for (let inicio = 0; inicio < faltamCache.length; inicio += 10) { /* __ozTradCarga1102Cards20261216 */
+    await Promise.all(faltamCache.slice(inicio, inicio + 10).map(async (i) => {
       const hitBruto = bulkKvOk
-        ? (localCacheMap.has(chaves[i]) ? { textoTraduzido: localCacheMap.get(chaves[i]), fonte: shardHitsMap.has(chaves[i]) ? "cloudflare-r2-shard" : "cloudflare-kv" } : (r2FallbackUsados++ < 25 && env && env.TRADUCOES_R2 ? await env.TRADUCOES_R2.get(`trad/${chaves[i]}.txt`).then(async (o) => o ? { textoTraduzido: await o.text(), fonte: "cloudflare-r2" } : null).catch(() => null) : null)) /* __ozTradApiV12CotaKv20261215 R2 e o fallback da cota KV */
+        ? (localCacheMap.has(chaves[i]) ? { textoTraduzido: localCacheMap.get(chaves[i]), fonte: shardHitsMap.has(chaves[i]) ? "cloudflare-r2-shard" : "cloudflare-kv" } : (r2FallbackUsados++ < 8 && env && env.TRADUCOES_R2 ? await env.TRADUCOES_R2.get(`trad/${chaves[i]}.txt`).then(async (o) => o ? { textoTraduzido: await o.text(), fonte: "cloudflare-r2" } : null).catch(() => null) : null)) /* __ozTradApiV12CotaKv20261215 R2 e o fallback da cota KV */
         : await buscarCacheKVouR2(chaves[i], false, env).catch(() => null);
       if (hitBruto && typeof hitBruto.textoTraduzido === "string") hitBruto.textoTraduzido = repararTermosProtegidos(unicos[i], hitBruto.textoTraduzido, targetLang);
       const hit = hitBruto && traducaoValidaCache(unicos[i], hitBruto.textoTraduzido, sourceLang, targetLang) ? hitBruto : null; /* __ozTradShardPackAntiInjection20261215 ignora cache envenenado (placeholder/igual-PT/alucinado) */
@@ -1782,7 +1895,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
   const registrarTraducao = (i, trad, provedor) => {
     const original = unicos[i];
     const limpaBruta = typeof trad === "string" ? trad.trim() : "";
-    const reparada = limpaBruta ? repararTermosProtegidos(original, limpaBruta, targetLang) : "";
+    const reparada = limpaBruta ? repararPlaceholdersTrad(original, repararTermosProtegidos(original, limpaBruta, targetLang)) : ""; /* __ozTradPlaceholderNome20261216 */
     const limpa = reparada && traducaoValidaCache(original, reparada, sourceLang, targetLang) ? reparada : ""; /* __ozTradShardPackAntiInjection20261215 placeholder/alucinacao do provedor nao salva nem conta */
     const final = limpa || original;
     resultadosUnicos[i] = { textoOriginal: original, textoTraduzido: final, idiomaOrigem: sourceLang, idiomaDestino: targetLang, provedor: limpa ? provedor : "raw", cached: false, inalterado: final === original.trim() };
@@ -1796,12 +1909,13 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
     let resolvidos = 0;
     /* Frases curtas de interface: 1 chamada por bloco de ate 50, sem repetir
        a mesma estrategia duas vezes nem reler cache dos misses. */
-    if (textosFaltam.every((t) => t.length <= 300)) {
-      /* __ozTradBordaCache20261215 blocos de 50 em paralelo (4), antes sequencial */
+    const faltamCurtas = faltamProvedor.filter((i) => unicos[i].length <= 300); /* __ozTradCoberturaProtegidoPrecoLonga20261216 frase longa vai no individual, nao trava o bloco */
+    if (faltamCurtas.length) {
+      /* __ozTradCarga1102Cards20261216 blocos de 25 em paralelo (2): menos CPU/subrequest por requisicao */
       const blocosMiss = [];
-      for (let inicio = 0; inicio < faltamProvedor.length; inicio += 50) blocosMiss.push(faltamProvedor.slice(inicio, inicio + 50));
-      for (let b = 0; b < blocosMiss.length; b += 4) {
-        await Promise.all(blocosMiss.slice(b, b + 4).map(async (blocoIdx) => {
+      for (let inicio = 0; inicio < faltamCurtas.length; inicio += 25) blocosMiss.push(faltamCurtas.slice(inicio, inicio + 25));
+      for (let b = 0; b < blocosMiss.length; b += 2) {
+        await Promise.all(blocosMiss.slice(b, b + 2).map(async (blocoIdx) => {
           const bloco = blocoIdx.map((i) => unicos[i].trim());
           try {
             stats.provedorChamadas++;
@@ -1809,32 +1923,33 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
             const rj = await traduzirBlocoGtx(junto, sourceLang, targetLang);
             const partes = String(rj.textoTraduzido || "").split("123456789").map((x) => x.trim());
             if (partes.length === bloco.length && partes.filter(Boolean).length >= Math.ceil(bloco.length * 0.6)) {
-              blocoIdx.forEach((idx, j) => { if (sourceLang.split('-')[0] !== targetLang.split('-')[0] && partes[j] === unicos[idx].trim() && parecePortuguesNaoTraduzido(unicos[idx])) return; if (registrarTraducao(idx, partes[j], rj.provedor || "google-neural-anycast")) resolvidos++; });
+              blocoIdx.forEach((idx, j) => { if (sourceLang.split('-')[0] !== targetLang.split('-')[0] && partes[j] === unicos[idx].trim() && parecePortuguesNaoTraduzido(unicos[idx]) && !identicoAceitavelTrad(unicos[idx], partes[j], sourceLang, targetLang)) return; /* __ozTradCoberturaProtegidoPrecoLonga20261216 */ if (registrarTraducao(idx, partes[j], rj.provedor || "google-neural-anycast")) resolvidos++; });
             }
           } catch (_) {}
         }));
       }
     }
     const restantes = faltamProvedor.filter((i) => !resultadosUnicos[i] || resultadosUnicos[i].provedor === "raw");
-    if (restantes.length) {
-      for (let inicio = 0; inicio < restantes.length; inicio += 10) {
-        await Promise.all(restantes.slice(inicio, inicio + 10).map(async (i) => {
+    const restantesIndividuais = restantes.slice(0, 12); /* __ozTradCarga1102Cards20261216 teto fallback individual; resto volta raw p/ retry menor */
+    if (restantesIndividuais.length) {
+      for (let inicio = 0; inicio < restantesIndividuais.length; inicio += 4) {
+        await Promise.all(restantesIndividuais.slice(inicio, inicio + 4).map(async (i) => {
           try {
             stats.provedorChamadas++;
             let r = await traduzirBlocoGtx(unicos[i], sourceLang, targetLang);
-            if ((!r.textoTraduzido || (sourceLang.split('-')[0] !== targetLang.split('-')[0] && r.textoTraduzido.trim() === unicos[i].trim() && parecePortuguesNaoTraduzido(unicos[i])))) {
+            if (restantes.length <= 4 && (!r.textoTraduzido || (sourceLang.split('-')[0] !== targetLang.split('-')[0] && r.textoTraduzido.trim() === unicos[i].trim() && parecePortuguesNaoTraduzido(unicos[i]) && !identicoAceitavelTrad(unicos[i], r.textoTraduzido, sourceLang, targetLang)))) { /* __ozTradCoberturaProtegidoPrecoLonga20261216 */ /* __ozTradCarga1102Cards20261216 retry so lote pequeno */
               await new Promise((resolve) => setTimeout(resolve, 250));
               stats.provedorChamadas++;
               r = await traduzirBlocoGtx(unicos[i], sourceLang, targetLang);
             }
-            if (r.textoTraduzido && sourceLang.split('-')[0] !== targetLang.split('-')[0] && r.textoTraduzido.trim() === unicos[i].trim() && parecePortuguesNaoTraduzido(unicos[i])) registrarTraducao(i, "", "raw");
+            if (r.textoTraduzido && sourceLang.split('-')[0] !== targetLang.split('-')[0] && r.textoTraduzido.trim() === unicos[i].trim() && parecePortuguesNaoTraduzido(unicos[i]) && !identicoAceitavelTrad(unicos[i], r.textoTraduzido, sourceLang, targetLang)) registrarTraducao(i, "", "raw"); /* __ozTradCoberturaProtegidoPrecoLonga20261216 */
             else if (registrarTraducao(i, r.textoTraduzido, r.provedor || "google-neural-anycast")) resolvidos++;
           } catch (_) { registrarTraducao(i, "", "raw"); }
         }));
       }
     }
     /* IA so se o caminho rapido falhou em massa; nao segura a tela no caso comum. */
-    const restantesRaw = faltamProvedor.filter((i) => !resultadosUnicos[i] || resultadosUnicos[i].provedor === "raw");
+    const restantesRaw = faltamProvedor.filter((i) => !resultadosUnicos[i] || resultadosUnicos[i].provedor === "raw").slice(0, 25); /* __ozTradCarga1102Cards20261216 teto IA lote */
     if (restantesRaw.length && env && env.AI && typeof env.AI.run === "function") {
       try {
         const nomeDestino = IDIOMAS_PARA_LLM[targetLang] || targetLang;
@@ -1852,19 +1967,19 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
           if (m) parsed[parseInt(m[1], 10)] = m[2].trim();
         }
         restantesRaw.forEach((idx, j) => {
-          if (parsed[j] && parsed[j] !== unicos[idx].trim()) registrarTraducao(idx, restaurarTermosProtegidos(parsed[j], mascAiLote[j].termos, unicos[idx], targetLang), "cloudflare-workers-ai-batch");
+          if (parsed[j] && (parsed[j] !== unicos[idx].trim() || identicoAceitavelTrad(unicos[idx], parsed[j], sourceLang, targetLang))) registrarTraducao /* __ozTradCoberturaProtegidoPrecoLonga20261216 */(idx, restaurarTermosProtegidos(parsed[j], mascAiLote[j].termos, unicos[idx], targetLang), "cloudflare-workers-ai-batch");
         });
       } catch (_) {}
     }
-    const aindaRaw = faltamProvedor.filter((i) => !resultadosUnicos[i] || resultadosUnicos[i].provedor === "raw");
+    const aindaRaw = faltamProvedor.filter((i) => !resultadosUnicos[i] || resultadosUnicos[i].provedor === "raw").slice(0, 4); /* __ozTradCarga1102Cards20261216 teto Groq/OpenRouter */
     if (aindaRaw.length) {
-      for (let inicio = 0; inicio < aindaRaw.length; inicio += 4) {
-        await Promise.all(aindaRaw.slice(inicio, inicio + 4).map(async (i) => {
+      for (let inicio = 0; inicio < aindaRaw.length; inicio += 2) {
+        await Promise.all(aindaRaw.slice(inicio, inicio + 2).map(async (i) => {
           for (const fn of [traduzirGroqAI, traduzirOpenRouter]) {
             try {
               stats.provedorChamadas++;
               const r = await fn(unicos[i], sourceLang, targetLang, env);
-              if (r.textoTraduzido && r.textoTraduzido.trim() !== unicos[i].trim()) { registrarTraducao(i, r.textoTraduzido, r.provedor); return; }
+              if (r.textoTraduzido && (r.textoTraduzido.trim() !== unicos[i].trim() || identicoAceitavelTrad(unicos[i], r.textoTraduzido, sourceLang, targetLang))) { registrarTraducao /* __ozTradCoberturaProtegidoPrecoLonga20261216 */(i, r.textoTraduzido, r.provedor); return; }
             } catch (_) {}
           }
         }));
@@ -2009,7 +2124,7 @@ var worker_default = {
       return jsonErr(405, "METHOD_NOT_ALLOWED", "Metodo nao permitido.");
     }
     if (path === "/health" || path === "/api/health") {
-      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v25", kvEscrita: "desligada-somente-leitura", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true, gramaticaOsEspanhol: true }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
+      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v31", kvEscrita: "desligada-somente-leitura", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true, gramaticaOsEspanhol: true, carga1102Limitada: true, coberturaProtegidoPrecoLonga: true }) /* __ozTradCoberturaProtegidoPrecoLonga20261216 */, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
     }
     const rotaValida = path === "/" || path === "/api/translate" || path === "/api/traduzir" || path === "/api/traduzir/idiomas" || path === "/api/translate/languages" || /^\/api\/(?:translate|traduzir)\/[a-zA-Z-]+$/.test(path);
     if (!rotaValida) return jsonErr(404, "NOT_FOUND", "Rota nao encontrada.");
@@ -2024,7 +2139,7 @@ var worker_default = {
       for (const item of catalogo) idiomasFiltrados[item.codigo] = item.nome;
       return new Response(JSON.stringify({
         ok: true,
-        versao: "20261215-pack-borda-v25",
+        versao: "20261215-pack-borda-v31",
         busca: busca || null,
         totalIdiomas: catalogo.length,
         idiomas: busca ? idiomasFiltrados : NOMES_IDIOMAS,
@@ -2264,7 +2379,12 @@ var worker_default = {
         }
       }
       const t02 = Date.now();
-      const resultados = await traduzirLoteEmChamadaUnica(listaTextos, de, para, env, { somenteCache, ctx });
+      let resultados;
+      try { resultados = await traduzirLoteEmChamadaUnica(listaTextos, de, para, env, { somenteCache, ctx }); }
+      catch (erroLote) { /* __ozTradCarga1102Cards20261216 503 JSON com Retry-After, nao excecao da plataforma */
+        try { console.error("lote traducao falhou", erroLote && erroLote.message); } catch (_) {}
+        return new Response(JSON.stringify({ ok: false, error: "TRADUCAO_TEMPORARIA", message: "Traducao temporariamente indisponivel; tente de novo em alguns segundos.", retryAfter: 5 }), { status: 503, headers: { "Content-Type": "application/json; charset=utf-8", "Retry-After": "5", ...planHeaders } });
+      }
       const tempoMs = Date.now() - t02;
       return new Response(JSON.stringify({
         ok: true,
@@ -2291,7 +2411,7 @@ var worker_default = {
         kvEscritas: 0,
         provedorChamadas: resultados.stats ? resultados.stats.provedorChamadas : null,
         itens: resultados
-      }, null, 2), {
+      }), { /* __ozTradCpu10ms20261216 resposta compacta */
         status: 200,
         headers: { "Content-Type": "application/json; charset=utf-8", ...planHeaders }
       });
