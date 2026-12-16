@@ -1,3 +1,4 @@
+var __name = (target, value) => Object.defineProperty(target, "name", { value, configurable: true });
 // safecheck.js
 var VERBOS_RESET = /* @__PURE__ */ new Set([
   "ignore",
