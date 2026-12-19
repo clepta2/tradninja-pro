@@ -3,7 +3,7 @@
 ![CI](https://github.com/clepta2/tradninja-pro/actions/workflows/ci.yml/badge.svg)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES2022-yellow)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange)
-![License: MIT](https://img.shields.io/badge/License-MIT-green)
+![License: Proprietary](https://img.shields.io/badge/License-Propriet%C3%A1ria-red)
 
 API de tradução em JavaScript para Cloudflare Workers, reutilizável em qualquer site para traduzir textos de interface.
 
@@ -56,4 +56,4 @@ Segredos de provedores ficam como secrets/bindings do Worker, nunca no código n
 
 ## Licença
 
-MIT. Veja `LICENSE`.
+Proprietária — todos os direitos reservados. Veja [LICENSE](LICENSE). Copyright (c) 2026 clepta2.
