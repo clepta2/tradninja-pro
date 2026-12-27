@@ -1,6 +1,6 @@
 name = "tradninja-pro-api"
 main = "worker.js"
-compatibility_date = "2026-10-01"
+compatibility_date = "2024-11-01"
 workers_dev = true
 account_id = "162e1ecd957dc7db1dfbdab4c2bccd23"
 
@@ -17,6 +17,15 @@ id = "915b4d31e602455a81eeffb0e75902ab"
 [[r2_buckets]]
 binding = "TRADUCOES_R2"
 bucket_name = "tradninja-pages"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 300, period = 60 }
+
+# Segredos (secret_text) existem só na conta, nunca neste arquivo nem no repo:
+# GROQ_API_KEY, OPENROUTER_API_KEY. O token da Cloudflare entra por
+# TRADNINJA_API_TOKEN/CLOUDFLARE_API_TOKEN (secret/binding), nunca no código.
 
 [vars]
 SERVICE_NAME = "TradNinja Pro API"
