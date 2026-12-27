@@ -1059,6 +1059,28 @@ function glossarioAssistenciaCanonico(orig, idiomaDestino) {
   const chave = String(orig || "").trim();
   return Object.prototype.hasOwnProperty.call(mapa, chave) ? mapa[chave] : null;
 }
+/* __ozTradCorrecoesCuradas20261227 correcoes curadas dos pacotes (lote C): entradas
+   medidas erradas no pack vivo em 2026-12-27 vencem pack/provedor na borda, no
+   mesmo desenho do glossario canonico (mapa em codigo, sem escrita no R2 e sem
+   rota publica de correcao). A chave nova e modelo com {n}: quem casa modelo e
+   o cliente (lote A); aqui ela so entra no pack servido. */
+const CORRECOES_CURADAS_TRAD = {"de-DE": {"Avaria no manuseio / bancada": "Beschädigung bei Handhabung / Werkbank", "Caixa": "Kasse", "Clique para abrir Ordens de Serviço na Bancada": "Klicken, um die Serviceaufträge auf der Werkbank zu öffnen", "Dashboard": "Dashboard", "Fiado": "Kreditkauf", "Painel": "Dashboard"}, "en-US": {"Caixa": "Cash register", "Fiado": "Credit", "Pizza": "Pie", "Rosca": "Doughnut"}, "es-ES": {"Barras": "Barras", "Fiado": "Fiado", "Pizza": "Circular", "Rosca": "Anillo", "Total": "Total"}, "fr-FR": {"Caixa": "Caisse", "Fiado": "Crédit", "Pizza": "Camembert", "Rosca": "Anneau"}};
+const CORRECOES_CURADAS_NOVAS_TRAD = {"es-ES": {"Faltam {n} dias para a Confraternização Universal.": "Faltan {n} días para la Confraternidad Universal."}};
+function correcaoCuradaTrad(orig, idiomaDestino) {
+  const mapa = CORRECOES_CURADAS_TRAD[String(idiomaDestino || "")];
+  if (!mapa) return null;
+  const chave = String(orig || "").trim();
+  return Object.prototype.hasOwnProperty.call(mapa, chave) ? mapa[chave] : null;
+}
+function aplicarChavesNovasCuradasTrad(itens, idiomaDestino = "") { /* chave nova curada entra no pack servido, sem tocar o R2 */
+  const novas = CORRECOES_CURADAS_NOVAS_TRAD[String(idiomaDestino || "")];
+  if (!novas || !itens || typeof itens !== "object") return 0;
+  let add = 0;
+  for (const chave of Object.keys(novas)) {
+    if (!Object.prototype.hasOwnProperty.call(itens, chave)) { itens[chave] = novas[chave]; add++; }
+  }
+  return add;
+}
 function repararTermosProtegidos(orig, trad, idiomaDestino = "") {
   if (typeof orig !== "string" || typeof trad !== "string") return trad;
   const fonte = orig.trim();
@@ -1066,6 +1088,8 @@ function repararTermosProtegidos(orig, trad, idiomaDestino = "") {
   if (!fonte || !out) return out;
   const canonicoAssistencia = glossarioAssistenciaCanonico(fonte, idiomaDestino); /* __ozTradGlossarioAssistencia20261216 */
   if (canonicoAssistencia) return canonicoAssistencia;
+  const curada = correcaoCuradaTrad(fonte, idiomaDestino); /* __ozTradCorrecoesCuradas20261227 */
+  if (curada !== null) return curada;
   if (!REGEX_RAPIDO_TERMOS_TRAD.test(fonte)) return repararGlossarioFiscalTrad(fonte, out, idiomaDestino); /* __ozTradGlossarioFiscalRetornoCedo20261216 */
   /* Identificador/dominio nao e frase: nunca inventar traducao dele. */
   if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/\S*)?$/i.test(fonte) && !out.toLowerCase().includes(fonte.toLowerCase())) return fonte;
@@ -1198,7 +1222,7 @@ function repararItensPackTrad(itens, idiomaDestino = "") { /* __ozTradCpu10ms202
     if (typeof trad !== "string") continue;
     let t = trad;
     if (orig.indexOf("{") >= 0) t = repararPlaceholdersTrad(orig, t);
-    if (REGEX_RAPIDO_TERMOS_TRAD.test(orig) || (orig.indexOf("evolução") >= 0 && /fiscal/i.test(orig)) || glossarioAssistenciaCanonico(orig, idiomaDestino)) t = repararTermosProtegidos(orig, t, idiomaDestino); /* __ozTradGlossarioAssistencia20261216 pack tambem repara */ /* __ozTradGlossarioFiscalEvolucao20261216 pack tambem repara */
+    if (REGEX_RAPIDO_TERMOS_TRAD.test(orig) || (orig.indexOf("evolução") >= 0 && /fiscal/i.test(orig)) || glossarioAssistenciaCanonico(orig, idiomaDestino) || correcaoCuradaTrad(orig, idiomaDestino) !== null) t = repararTermosProtegidos(orig, t, idiomaDestino); /* __ozTradGlossarioAssistencia20261216 pack tambem repara */ /* __ozTradGlossarioFiscalEvolucao20261216 pack tambem repara */
     if (t !== trad) itens[orig] = t;
   }
   return itens;
@@ -1543,7 +1567,7 @@ async function carregarPackCompleto(de, para, env = {}, manifestHint = null) { /
       }
       if (m && m.rev) {
         const pack = await carregarItensManifestPack(de, para, env, m);
-        if (pack) { pack.itens = repararItensPackTrad(pack.itens, para); return pack; }
+        if (pack) { pack.itens = repararItensPackTrad(pack.itens, para); const novasCuradas = aplicarChavesNovasCuradasTrad(pack.itens, para); if (novasCuradas) pack.total = (pack.total || 0) + novasCuradas; return pack; } /* __ozTradCorrecoesCuradas20261227 chave nova no pack servido e no total */
       }
       const obj = await env.TRADUCOES_R2.get("trad-pack/v2/" + de + "-" + para + ".json");
       if (!obj || (obj.size && obj.size > 6 * 1024 * 1024)) return null;
@@ -1551,7 +1575,8 @@ async function carregarPackCompleto(de, para, env = {}, manifestHint = null) { /
       const itensBrutos = dados && dados.itens && typeof dados.itens === "object" ? dados.itens : null;
       if (!itensBrutos) return null;
       const itens = repararItensPackTrad(itensBrutos, para);
-      return { itens, total: dados.total || 0, atualizadoEm: dados.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: null };
+      const novasCuradas = aplicarChavesNovasCuradasTrad(itens, para); /* __ozTradCorrecoesCuradas20261227 */
+      return { itens, total: (dados.total || 0) + novasCuradas, atualizadoEm: dados.atualizadoEm || null, etag: obj.httpEtag || obj.etag || null, rev: null };
     } catch (_) { return null; }
   })();
   const registro = { expira: Date.now() + 10 * 60 * 1000, promise, revHint }; /* __ozTradPack503Estabilidade20261215 */
@@ -1611,6 +1636,7 @@ function traducaoValidaCache(orig, trad, de, para) {
   const o = orig.trim(), t = trad.trim();
   if (!o || !t) return false;
   if (glossarioAssistenciaCanonico(o, para) === t) return true; /* __ozTradGlossarioAssistencia20261216 canonico curado, incl. cognato identico es/pt-PT */
+  if (correcaoCuradaTrad(o, para) === t) return true; /* __ozTradCorrecoesCuradas20261227 correcao curada vale igual ao canonico */
   const placeholders = (s) => (s.match(/___[A-Z]+_\d+___/g) || []).length;
   if (placeholders(t) > placeholders(o)) return false;
   const phO = o.match(/\{[A-Za-z][\w]*\}/g) || []; /* __ozTradPlaceholderNome20261216 mesmos nomes */
@@ -1626,7 +1652,8 @@ function fraseSeguraPack(orig, trad, de, para) {
   if (typeof orig !== "string" || typeof trad !== "string") return false;
   const o = orig.trim(), t = trad.trim();
   if (o.length < 2 || o.length > 4800 || !t || t.length > 7200) return false;
-  if (glossarioAssistenciaCanonico(o, para) === t) return true; /* __ozTradGlossarioAssistencia20261216 rotulo fixo curado entra no pack */ /* __ozTradApiV14PackVersionado20261215 */ /* __ozTradCoberturaProtegidoPrecoLonga20261216 frase longa */
+  if (glossarioAssistenciaCanonico(o, para) === t) return true; /* __ozTradGlossarioAssistencia20261216 rotulo fixo curado entra no pack */
+  if (correcaoCuradaTrad(o, para) === t) return true; /* __ozTradCorrecoesCuradas20261227 correcao curada entra no pack */ /* __ozTradApiV14PackVersionado20261215 */ /* __ozTradCoberturaProtegidoPrecoLonga20261216 frase longa */
   if (/<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(o) || /<script|___TAG_|___(?:TERMO|TERM|TERME|BEGRIFF)_/i.test(t)) return false;
   if (REGEX_RAPIDO_TERMOS_TRAD.test(o) && faltamTermosProtegidos(o, t).length) return false; /* __ozTradCpu10ms20261216 */ /* termo protegido perdido nunca entra no pack */
   /* __ozTradDadoUsuario20261215 dado do usuario nunca entra no pack */
@@ -2177,7 +2204,7 @@ async function traduzirLoteEmChamadaUnica(listaTextos, sourceLangBruto, targetLa
   const registrarTraducao = (i, trad, provedor) => {
     const original = unicos[i];
     const limpaBruta = typeof trad === "string" ? trad.trim() : "";
-    const reparada = limpaBruta ? repararPlaceholdersTrad(original, repararTermosProtegidos(original, limpaBruta, targetLang)) : (glossarioAssistenciaCanonico(original, targetLang) || ""); /* __ozTradGlossarioAssistenciaRaw20261216 canonico curado nao depende do provedor */ /* __ozTradPlaceholderNome20261216 */
+    const reparada = limpaBruta ? repararPlaceholdersTrad(original, repararTermosProtegidos(original, limpaBruta, targetLang)) : (glossarioAssistenciaCanonico(original, targetLang) || correcaoCuradaTrad(original, targetLang) || ""); /* __ozTradGlossarioAssistenciaRaw20261216 canonico curado nao depende do provedor */ /* __ozTradCorrecoesCuradas20261227 idem correcao curada */ /* __ozTradPlaceholderNome20261216 */
     const limpa = reparada && traducaoValidaCache(original, reparada, sourceLang, targetLang) ? reparada : ""; /* __ozTradShardPackAntiInjection20261215 placeholder/alucinacao do provedor nao salva nem conta */
     const final = limpa || original;
     resultadosUnicos[i] = { textoOriginal: original, textoTraduzido: final, idiomaOrigem: sourceLang, idiomaDestino: targetLang, provedor: limpa ? provedor : "raw", cached: false, inalterado: final === original.trim() };
@@ -2417,7 +2444,7 @@ var worker_default = {
       return jsonErr(405, "METHOD_NOT_ALLOWED", "Método não permitido.");
     }
     if (path === "/health" || path === "/api/health") {
-      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v39", kvEscrita: "desligada-somente-leitura", escritaDuravel: "r2-pack-delta-e-shards", r2Escrita: "ligada-pack-delta-shard", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true, gramaticaOsEspanhol: true, carga1102Limitada: true, coberturaProtegidoPrecoLonga: true, shardLookup: true, packDeltaFrases: true, glossarioFiscalEvolucao: true, glossarioAssistencia: true, cota: { limite: 30, janelaSegundos: 60, escopo: "isolate", loteMaxFrases: 120, chaveObrigatoria: false }, rotas: ["/", "/health", "/fontes", "/openapi.json", "/api/translate", "/api/translate/languages", "/api/translate/{destino}", "/api/traduzir/pack"], fontes: "/fontes" }) /* __ozTradGlossarioFiscalEvolucao20261216 */ /* __ozTradShardLookup1102_20261216 */ /* __ozTradCoberturaProtegidoPrecoLonga20261216 */, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
+      return new Response(JSON.stringify({ ok: true, service: "tradninja-pro", version: "20261215-pack-borda-v39", kvEscrita: "desligada-somente-leitura", escritaDuravel: "r2-pack-delta-e-shards", r2Escrita: "ligada-pack-delta-shard", orcamentoEscrita, limiteR2DiaIsolate: LIMITE_R2_DIA_ISOLATE, revisoesPackR2: { manter: "tudo", apagar: false, alertaPertoDeGB: [8, 9], limiteGB: 10 }, packPerfis: ["completo", "estatico", "mini"], promocaoShardPack: true, antiInjectionNegacao: true, packEstavel503: true, gramaticaOsEspanhol: true, carga1102Limitada: true, coberturaProtegidoPrecoLonga: true, shardLookup: true, packDeltaFrases: true, glossarioFiscalEvolucao: true, glossarioAssistencia: true, correcoesCuradas: true, cota: { limite: 30, janelaSegundos: 60, escopo: "isolate", loteMaxFrases: 120, chaveObrigatoria: false }, rotas: ["/", "/health", "/fontes", "/openapi.json", "/api/translate", "/api/translate/languages", "/api/translate/{destino}", "/api/traduzir/pack"], fontes: "/fontes" }) /* __ozTradGlossarioFiscalEvolucao20261216 */ /* __ozTradShardLookup1102_20261216 */ /* __ozTradCoberturaProtegidoPrecoLonga20261216 */, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...CORS_HEADERS } });
     }
     const rotaValida = path === "/" || path === "/api/translate" || path === "/api/traduzir" || path === "/api/traduzir/idiomas" || path === "/api/translate/languages" || /^\/api\/(?:translate|traduzir)\/[a-zA-Z-]+$/.test(path);
     if (!rotaValida) return jsonErr(404, "NOT_FOUND", "Rota não encontrada.");
@@ -2463,7 +2490,7 @@ var worker_default = {
       if (perfilPack === null) return jsonErr(400, "PERFIL_INVALIDO", "perfil deve ser completo, estatico ou mini.");
       const vPackBruto = url.searchParams.get("v") || "1";
       const vPack = /^\d{1,12}$/.test(vPackBruto) ? vPackBruto : "1"; /* __ozTrad304Borda20261215 v so digitos: anti cache-bust */
-      const cacheUrl = new URL(request.url); cacheUrl.search = "?de=" + encodeURIComponent(dePack) + "&para=" + encodeURIComponent(paraPack) + "&v=" + vPack + "-termos25os" + (perfilPack ? "&perfil=" + perfilPack : "");
+      const cacheUrl = new URL(request.url); cacheUrl.search = "?de=" + encodeURIComponent(dePack) + "&para=" + encodeURIComponent(paraPack) + "&v=" + vPack + "-termos25os-curadas1" + (perfilPack ? "&perfil=" + perfilPack : "");
       cacheReqPack = new Request(cacheUrl.toString());
       const inmPack = request.headers.get("if-none-match");
       const agendarRevalPack = (revCache) => {
